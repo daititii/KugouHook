@@ -7,23 +7,39 @@
 
 ```
 app/src/main/java/dev/kugou/kugouhook/
-├── KugouModule.kt          入口：进程门禁、日志/审计开关、各组 hook 的装配
-├── HookManager.kt          统一安装入口：逐条隔离、记账、命中审计
-├── ClassResolver.kt        目标解析：纯反射 + 缓存，不依赖 DexKit
-├── ModuleLog.kt            三通道日志：框架日志 / logcat / 宿主机 cache 文件
-├── ApkVersion.kt           从 APK 二进制 manifest 读 versionCode
-└── hooks/
-    ├── AdHooks.kt          推荐流广告：CopyOnWriteArrayList.add(E) 过滤
-    ├── MineBannerHooks.kt  「我的」页动态 banner：delegate 返回 null
-    ├── SplashAdHooks.kt    开屏运营广告：素材成功回调改走 onNoAD
-    ├── VipPromptHooks.kt   会员促销界面：会员标、运营卡片、队列推广、
-    │                       购买弹窗、迷你栏试听提示（版本限定）
-    ├── AutoClaimHooks.kt   「免费听」按时长按需补：直接调宿主发奖 API
-    └── *ProbeHooks.kt      观测探针（默认关，由 kugouhook.flags 打开）
+├── KugouModule.kt               薄入口：进程门禁、运行环境装配、委托 FeatureRegistry
+├── runtime/
+│   ├── Feature.kt               Feature / FeatureContext / FeatureCategory 契约
+│   ├── FeatureRegistry.kt       声明式装配中心：版本策略门禁 + 逐条计时与隔离
+│   ├── HookManager.kt           线程安全安装入口：站点所有权防重、Activation 失活保护、onTeardown 清理、命中审计
+│   ├── ClassResolver.kt         并发安全纯反射查找器（ConcurrentHashMap + Missing 哨兵双缓存）
+│   ├── ModuleLog.kt             线程安全三通道日志（DateTimeFormatter + 锁保护缓冲流）
+│   ├── ModuleMeta.kt            通过 BuildConfig + moduleApplicationInfo 自报构建身份
+│   ├── Flags.kt                 运行期开关（cache/kugouhook.flags）
+│   └── ApkVersion.kt            从 APK 二进制 manifest 读 versionCode
+├── targets/
+│   └── KugouTargets.kt          集中管理宿主类名、混淆方法/字段名与 0x7f0a... 控件 ID
+├── features/
+│   ├── ViewVisibilityGuard.kt   共享 View.setVisibility 守卫（整型 ID 快速路径过滤）
+│   ├── FeedAdFeature.kt         推荐流广告：CopyOnWriteArrayList.add(E) 先判包名再反射、广告 binder 压扁
+│   ├── MineBannerFeature.kt     「我的」页动态 banner：delegate 返回 null
+│   ├── SplashAdFeature.kt       TME 开屏素材成功回调改走 onNoAD
+│   ├── SplashGateFeature.kt     全屏运营推广开屏内容判定门控
+│   ├── CommentAdFeature.kt      评论流广告：ZT() 请求门控 + 写入兜底
+│   ├── PlayerAdFeature.kt       播放页三个广告位（play_card / play_top_bubble / mobile_live）
+│   ├── UpdatePromptFeature.kt   自动升级弹窗拦截（保留手动检查与强制升级）
+│   ├── AutoClaimFeature.kt      「免费听」按需补时长（守护线程绑定 onTeardown 安全退出）
+│   ├── HomePromoFeature.kt      推荐页角标 / 运营商推广 / 促销卡 / 网赚 icon（版本限定）
+│   ├── MinePromoFeature.kt      「我的」页及听书页角标 / 中心卡片 / 下拉金币引导（版本限定）
+│   ├── PlayerPromoFeature.kt    播放页/歌单页/蓝牙弹窗/付费拦截层（版本限定）
+│   └── SearchAdFeature.kt       搜索首页 banner 广告（版本限定）
+└── probes/
+    ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe）
+    ├── RewardProbeFeature.kt    激励视频发奖链路观测探针（reward.probe）
+    └── BrowseProbeFeature.kt    「点击浏览 N 秒」链路观测探针（reward.probe）
 ```
 
-分层很简单：`KugouModule` 负责**什么时候**装，`hooks/*` 负责**装什么**，
-`HookManager` + `ClassResolver` + `ModuleLog` 负责**装得上、装不上都说得清楚**。
+分层职责：`KugouModule` 负责**什么时候**装，`targets/KugouTargets` 负责**目标在哪里**，`features/*` 与 `probes/*` 负责**改什么/看什么**，`runtime/*` 负责**装得上、退得掉、装不上都说得清楚**。
 
 ## 入口：KugouModule
 
@@ -34,8 +50,10 @@ app/src/main/java/dev/kugou/kugouhook/
 2. **开日志**。先于版本检查打开 `cache/kugouhook.log` —— 否则版本判断本身出问题时，
    连"为什么没生效"都查不到。
 3. **读版本号**。读出来**只作参考、不作硬门禁**，见下节。
-4. **装 hook**。`AdHooks` / `MineBannerHooks` / `SplashAdHooks` 各自一个 `runCatching`，
-   互不影响；最后打一行 `install summary`。
+4. **委托 `FeatureRegistry.installAll`**。按注册顺序创建每轮会话的 `Feature` 实例并逐条隔离安装，
+   `requiresAuditedVersion = true` 的 UI 控件类规则仅在匹配 `AUDITED_VERSION_CODE` 时安装；最后打一行 `install summary`。
+
+在 `onHotReloading` 中，`hookManager?.unhookAll()` 会先按逆序执行所有已注册的 `onTeardown` 清理（如停止 `AutoClaimFeature` 看门狗线程、清空 `ViewVisibilityGuard`），再将每个句柄的 `Activation` 标记置为失效并调用框架 `unhook()`，最后 `log.close()` 刷盘关闭文件流。
 
 ### 版本门禁是"建议性"的，不是"必须匹配"
 
@@ -57,13 +75,15 @@ app/src/main/java/dev/kugou/kugouhook/
 有 hit 说明宿主拿到 false 却仍然展示了广告（要换 hook 点），没有 hit 说明入口找错了
 （要重新找）。两种情况的修法完全相反，靠猜是猜不出来的。
 
-## HookManager：把"失败"变成一等公民
+## HookManager：把"失败"和生命周期变成一等公民
 
-`HookManager` 存在的全部理由是**不让失败静默**。
+`HookManager` 存在的全部理由是**不让失败静默、不让并发与热重载残留隐患**。
 
 | 机制 | 解决的问题 |
 |---|---|
-| 逐条 `try/catch` | 一条 hook 抛异常不会中断后面的安装 |
+| 逐条 `try/catch` + 线程安全锁 | 一条 hook 抛异常不会中断后面的安装，跨线程写入会计账目不竞态 |
+| `HookSite` 所有权 + `Activation` 失活保护 | 防止同一站点重复安装；`unhookAll()` 先置 `active=false` 再调框架退钩，即使框架退钩失败也不触发旧回调 |
+| `onTeardown` 资源清理注册表 | 随 `unhookAll()` 逆序关闭守护线程（`AutoClaimFeature`）与共享视图缓存 |
 | `skipped` / `knownMissing` 分列 | 可预期的缺失（某类只存在于特定页面）不混进 `lost`，否则每次都是噪音，真出问题反而看不见 |
 | `summary()` 一行摘要 | 宿主升级后不用重新静态审计整个目标集，看这一行就知道退化在哪 |
 | `auditHit()` | 证明 hook 真的在链路上被调用了 |
@@ -74,9 +94,14 @@ app/src/main/java/dev/kugou/kugouhook/
 安装失败也会进 `skipped`：目标解析成功但 `module.hook()` 抛了，这是**真丢失**，
 不能因为"找到方法了"就报 `skipped=0`。
 
-## ClassResolver：纯反射，不引 DexKit
+## ClassResolver：并发安全的纯反射查找
 
-`findClass` / `findMethod` / `findField` / `findNoArgBooleanMethods`，结果全部缓存。
+`findClass` / `findMethod` / `findField` / `findDeclaredField` / `findExactMethod` / `findNoArgBooleanMethods`，使用 `ConcurrentHashMap` + `Missing` 哨兵做正负双缓存。
+
+## 目标契约与版本号单一数据源
+
+- `targets/KugouTargets.kt` 统一承载所有宿主混淆类名、方法名、字段名及 `0x7f0a...` 资源 ID，`features/` 与 `probes/` 只消费契约，不把硬编码符号散落在业务逻辑中。
+- 模块版本号以 `app/src/main/resources/META-INF/xposed/module.prop` 为唯一源头，`app/build.gradle.kts` 在配置期读取并注入 `defaultConfig` 与 `BuildConfig`，避免两处版本漂移。
 
 不引 DexKit 有两个原因：
 
@@ -86,13 +111,13 @@ app/src/main/java/dev/kugou/kugouhook/
 
 缓存是必须的：反射查类在 23 万类的 APK 上不便宜，但每个目标只查一次。
 
-## hooks/：四条主线，一个判据
+## features/：核心主线与判据
 
-前三组（`AdHooks` / `MineBannerHooks` / `SplashAdHooks`）处理广告素材本身，
-第四组 `VipPromptHooks` 处理"不让你听/不让你用"的会员促销界面。两者的判据相同：
+前三组（`FeedAdFeature` / `MineBannerFeature` / `SplashAdFeature`）处理广告素材本身，
+第四组拆分后的 UI 促销功能（`HomePromoFeature` / `MinePromoFeature` / `PlayerPromoFeature` / `SearchAdFeature`，共用 `ViewVisibilityGuard`）处理"不让你听/不让你用"的会员促销界面。两者的判据相同：
 **只切断界面呈现，不动任何业务状态。**
 
-### AdHooks
+### FeedAdFeature
 
 只 hook `CopyOnWriteArrayList.add(E)`（**单参数**重载）和 `addAll(Collection)`。
 
@@ -119,7 +144,7 @@ app/src/main/java/dev/kugou/kugouhook/
 `addAll` 单独处理，因为它不经过 `add`：逐条加、跳过广告、返回 true。这里有意写了
 `runCatching` 保护 —— 重入自己的 `add` 时如果类型不匹配，宁可退回原逻辑也不能崩。
 
-### MineBannerHooks
+### MineBannerFeature
 
 `MineAdBannerMainDelegate` 的两个方法：取广告对象的返回 null，接收广告对象的 no-op。
 不 proceed 是关键：一旦让原逻辑跑下去，后面就会真的去渲染。
@@ -128,7 +153,7 @@ app/src/main/java/dev/kugou/kugouhook/
 不是靠猜类名 —— 早期把 `MineIndexHeadTopView` 当成目标，那是"最近播放/最近玩过"的 tab，
 和广告无关。
 
-### SplashAdHooks
+### SplashAdFeature
 
 `TMEOperSplashAdListener` 声明的是抽象方法，LSPosed 不能直接 hook。酷狗 20.6.4 的具体分发类是 `ce.f`，它把两个素材成功回调及 `onNoAD` 分发给同一批监听器。
 
@@ -136,12 +161,12 @@ app/src/main/java/dev/kugou/kugouhook/
 
 拦截发生在素材成功回调阶段，**不保证广告网络请求未发出**。
 
-### VipPromptHooks
+### HomePromoFeature / MinePromoFeature / PlayerPromoFeature / SearchAdFeature
 
-这一组和上面三组的性质不同：**它不拦广告，它拦"卖东西"的界面。**
+这组由原 `VipPromptHooks` 按页面与业务域拆分而来，和上面三组的性质不同：**它不拦广告，它拦"卖东西"的界面。**
 
 覆盖推荐页顶部运营推广位、会员中心/金币中心卡片、昵称旁会员标、播放队列推广横幅、
-自动购买弹窗、迷你播放栏试听提示，以及搜索首页的视频广告位。
+自动购买弹窗、迷你播放栏试听提示，以及搜索首页的视频广告位（其中涉及 `View.setVisibility` 守护的规则共用 `ViewVisibilityGuard`）。
 
 推荐页那个槽位（`id=HOME_OPERATION_AD`）值得单独说一句：**它不按文案判断。** 宿主一开始
 下发的是「运营商积分兑会员」，后来服务端换成「免费领会员」，词表匹配就漏了。这个槽位本身
@@ -152,7 +177,7 @@ app/src/main/java/dev/kugou/kugouhook/
 
 1. **只对 20.6.4 生效。** 这些规则依赖具体控件 ID（如队列横幅的 `0x7f0aafe3`），
    换了版本 ID 可能指向别的控件。与其冒险误伤，不如在新版本上明确跳过——
-   `KugouModule` 里只有版本号等于 `AUDITED_VERSION_CODE` 时才装这一组。
+   四个 Feature 均声明 `requiresAuditedVersion = true`，由 `FeatureRegistry` 统一检查 `isAuditedVersion`。
 2. **拦的是"呈现"，不是"能力"。** 自动购买弹窗只在它即将弹出时短路，
    试听计时、播放状态、会员权限一律不碰。用户仍然只能按原有权限听歌。
 3. **共享容器不能整体隐藏。** 搜索历史那次事故就是教训：`uo_` 同时承载历史、
@@ -162,7 +187,7 @@ app/src/main/java/dev/kugou/kugouhook/
 队列横幅同理：`dyt0` 是队列内容容器，隐藏它会连歌曲列表一起消失；
 真正要隐藏的是专用的 `e0`，通过 `QueueListSlidingLayout#I0(boolean)` 定位。
 
-### AutoClaimHooks
+### AutoClaimFeature
 
 这一组和上面所有组都不同：**它不隐藏任何东西，它替用户去领时长。**
 
@@ -218,16 +243,17 @@ ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真
 
 驱动方式是独立的 daemon 线程，不用 `Handler` / `Timer` —— 宿主会抢主 Looper
 （`com.kugou.snow.LooperThreadThief.snowLoop`），任何依赖主线程时序的设计都不稳。
+线程通过 `HookManager.onTeardown` 绑定生命周期，在 `onHotReloading` 时立即置位停止并中断退出，避免热重载残留后台线程。
 
 ## 观测探针
 
-`UiProbeHooks` / `RewardProbeHooks` / `BrowseProbeHooks` / `BrowseTaskHooks` 只打印不动作，
+`UiProbeFeature` / `RewardProbeFeature` / `BrowseProbeFeature` 只打印不动作，
 由 `cache/kugouhook.flags` 里的 `ui.probe` / `reward.probe` 控制。它们的存在是为了
 "先在日志里看清真实调用，再决定拦哪一处"，而不是靠反编译猜类名。
 
-`BrowseTaskHooks` 是一条**已验证失效**的路，留档用：它 hook 的是 TME SDK 的
-`com.qq.e.comm.plugin.util.bu#b(long)`，命中数恒为 0 —— 那个 5 秒门槛在 H5 的 JS 里，
-Java 侧根本没有对应入口。留着是为了避免以后有人再走一遍。
+原 `BrowseTaskHooks` 是一条**已验证失效**的路（hook TME SDK 的 `com.qq.e.comm.plugin.util.bu#b(long)`，
+而实际 5 秒门槛在 H5/GDT 侧，实机命中数恒为 0）。该无效代码已从运行时移除，结论留档于此，
+避免以后有人再走一遍。
 
 ## 广告位总表：19 个位置名
 
@@ -240,12 +266,12 @@ Java 侧根本没有对应入口。留着是为了避免以后有人再走一遍
 
 | 位置名 | 中文含义 | 模块状态 |
 |---|---|---|
-| `home_card` | 首页推荐流卡片 | ✅ AdHooks 数据层过滤 |
-| `mine_page_top_banner` | 「我的」页顶部 banner | ✅ MineBannerHooks |
-| `home_userinfo_bar` | 推荐页运营推广位 | ✅ VipPromptHooks（按槽位判断） |
-| `search_banner` | 搜索首页 banner | ✅ VipPromptHooks |
-| `mobile_live` | 播放页 live 卡片 | ✅ 间接覆盖 |
-| `home_mstc_icon` | 首页动态图标 | ⚠️ 未验证 |
+| `home_card` | 首页推荐流卡片 | ✅ `FeedAdFeature` 数据层过滤 |
+| `mine_page_top_banner` | 「我的」页顶部 banner | ✅ `MineBannerFeature` |
+| `home_userinfo_bar` | 推荐页运营推广位 | ✅ `HomePromoFeature`（按槽位判断） |
+| `search_banner` | 搜索首页 banner | ✅ `SearchAdFeature` |
+| `mobile_live` | 播放页 live 卡片 | ✅ `PlayerAdFeature` |
+| `home_mstc_icon` | 首页动态图标 | ✅ `HomePromoFeature` |
 | `home_op_list` | 首页歌单位 | ⚠️ 未验证 |
 | `mine_page_under_tab_banner` | 「我的」页 tab 下 banner | ⚠️ 未验证 |
 | `task_center_entrance` | 任务中心入口 | ⚠️ 未验证 |
@@ -253,9 +279,9 @@ Java 侧根本没有对应入口。留着是为了避免以后有人再走一遍
 | `multi_page_pendant_playbar_pet` | 播放栏宠物挂件 | ❌ 未处理 |
 | `play_banner` | 播放页横幅 | ❌ 未处理 |
 | `playpage_link` | 播放页链接卡 | ❌ 未处理 |
-| `play_card` | 播放页卡片 | ❌ 未处理 |
-| `play_top_bubble` | 播放页顶部气泡 | ❌ 未处理 |
-| `comment_flow` | 评论流广告 | ✅ CommentAdHooks |
+| `play_card` | 播放页卡片 | ✅ `PlayerAdFeature` |
+| `play_top_bubble` | 播放页顶部气泡 | ✅ `PlayerAdFeature` |
+| `comment_flow` | 评论流广告 | ✅ `CommentAdFeature` |
 | `singer_page_banner` | 歌手页 banner | ❌ 未处理 |
 | `mobile_window` | 全屏弹窗广告 | ❌ 未处理 |
 | `mobile_bottom_tab` | 底部 tab 广告 | ❌ 未处理 |
@@ -266,7 +292,7 @@ Java 侧根本没有对应入口。留着是为了避免以后有人再走一遍
 
 1. **`h8.a`（广告请求构造器）** —— 30 个方法各返回一个 `retrofit2.Call`。在这里返回
    失败或 null，宿主拿到的是"请求失败"而不是"没有广告"，界面会留空白占位甚至崩，
-   与 `AdHooks` 头注释里那次"布局中途改列表"属于同类错误。
+   与 `FeedAdFeature` 头注释里那次"布局中途改列表"属于同类错误。
 2. **`q8.d.i(posName)`（`own_ads` 字段）** —— 一开始误以为它声明"我要哪些广告位"，
    读 `q8.e#b`/`c` 才发现它是**上报曝光/点击/关闭次数**的统计结构
    （`count` / `total_count` / `click` / `close`）。清空它只会让服务端认为这些位从未
@@ -274,7 +300,7 @@ Java 侧根本没有对应入口。留着是为了避免以后有人再走一遍
 3. **广告 SDK 初始化层**（`TMEAds#init` / `GDTADManager#initWith`）—— 见下节。
 
 结论：20.6.4 没有统一的广告拦截点。每个位的 bean 类型、绑定时机、生命周期都不同，
-只能逐条处理。新增一位时，先用 `UiProbeHooks` 观测它由谁触发，再决定拦在数据层还是呈现层。
+只能逐条处理。新增一位时，先用 `UiProbeFeature` 观测它由谁触发，再决定拦在数据层还是呈现层。
 
 ### 为什么不能拦广告 SDK 初始化
 

@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: 读取版本号并校验与 build.gradle.kts 一致
+      - name: 从 module.prop 读取单一版本源并防漂移校验
         id: ver
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -70,23 +70,27 @@ jobs:
           prop_code=$(grep -E '^versionCode=' "$prop" | cut -d= -f2 | tr -d '[:space:]')
           prop_name=$(grep -E '^version=' "$prop" | cut -d= -f2 | tr -d '[:space:]' | sed 's/^v//')
 
-          # 版本号在两处重复声明（module.prop 给 LSPosed 读，gradle 决定 APK 自身的
-          # versionCode / versionName）。只改一处是最容易发生、又最不容易发现的事故：
-          # 前者不变 → 用户看不到更新；后者不变 → 系统认为装的还是旧包。
-          gradle_code=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$gradle_file" | head -1)
-          gradle_name=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$gradle_file" | head -1)
-
-          echo "module.prop: $prop_code / $prop_name"
-          echo "gradle     : $gradle_code / $gradle_name"
-
-          if [ "$prop_code" != "$gradle_code" ]; then
-            echo "::error::versionCode 不一致（module.prop=$prop_code, build.gradle.kts=$gradle_code），先对齐再发版"
+          if ! [[ "$prop_code" =~ ^[0-9]+$ ]]; then
+            echo "::error::module.prop 的 versionCode 非法或缺失: '$prop_code'"
             exit 1
           fi
-          if [ "$prop_name" != "$gradle_name" ]; then
-            echo "::error::versionName 不一致（module.prop=$prop_name, build.gradle.kts=$gradle_name），先对齐再发版"
+          if [ -z "$prop_name" ]; then
+            echo "::error::module.prop 的 version 缺失"
             exit 1
           fi
+
+          # 版本号只允许声明在 module.prop，app/build.gradle.kts 必须在配置期读取它，
+          # 禁止重新引入硬编码数字版本号，避免两处不同步。
+          if grep -Eq '^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*[0-9]+' "$gradle_file"; then
+            echo "::error::检测到 build.gradle.kts 硬编码了 versionCode，请统一从 module.prop 读取"
+            exit 1
+          fi
+          if grep -Eq '^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"[0-9]+' "$gradle_file"; then
+            echo "::error::检测到 build.gradle.kts 硬编码了 versionName，请统一从 module.prop 读取"
+            exit 1
+          fi
+
+          echo "module.prop (single source): $prop_code / $prop_name"
 
           echo "version_code=$prop_code" >> "$GITHUB_OUTPUT"
           echo "version_name=$prop_name" >> "$GITHUB_OUTPUT"
@@ -190,9 +194,20 @@ jobs:
                   sys.exit(f"入口类 {entry} 不在 dex 里 —— R8 把它改名或删了，检查 proguard-rules.pro 的 -keep")
 
           print("module.prop:")
+          prop_map = {}
           for line in prop.splitlines():
+              if "=" in line:
+                  k, v = line.split("=", 1)
+                  prop_map[k.strip()] = v.strip()
               if line.startswith(("version", "versionCode")):
                   print("  " + line)
+          expected_ver = "v${{ needs.guard.outputs.version_name }}"
+          expected_code = "${{ needs.guard.outputs.version_code }}"
+          if prop_map.get("version") != expected_ver or prop_map.get("versionCode") != expected_code:
+              sys.exit(
+                  f"APK 内 module.prop 版本不匹配: got {prop_map.get('version')}/{prop_map.get('versionCode')}, "
+                  f"expected {expected_ver}/{expected_code}"
+              )
           PY
 
       - name: 保存产物

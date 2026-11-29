@@ -1,18 +1,38 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+val xposedModuleProps = Properties().apply {
+    val propFile = file("src/main/resources/META-INF/xposed/module.prop")
+    if (!propFile.isFile) {
+        throw GradleException("Missing Xposed metadata file: ${propFile.absolutePath}")
+    }
+    propFile.reader(Charsets.UTF_8).use { load(it) }
+}
+
+val parsedVersionCode = xposedModuleProps.getProperty("versionCode")?.trim()?.toIntOrNull()
+    ?: throw GradleException("Invalid or missing versionCode in module.prop")
+val parsedVersionName = xposedModuleProps.getProperty("version")?.trim()?.removePrefix("v")
+    ?.takeIf { it.isNotEmpty() }
+    ?: throw GradleException("Invalid or missing version in module.prop")
 
 android {
     namespace = "dev.kugou.kugouhook"
     // 酷狗 20.6.4 的 targetSdk 为 35，与之对齐以便反射框架类时不受编译期约束。
     compileSdk = 35
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "io.github.daititii.kugouhook"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = parsedVersionCode
+        versionName = parsedVersionName
 
         // 宿主 base.apk 的 .so 全在 arm64-v8a 下，32 位设备根本装不上宿主，
         // 因此只需要打包这一个 ABI —— 多打只会白白增大体积。

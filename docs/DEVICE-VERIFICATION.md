@@ -445,6 +445,25 @@ u0_a318  48220 48469 ... futex_wait_queue 0 S KugouAutoClaimW
 2. `tasks_id` 原本复用 `we5.i#n` 的原始 `JSONArray`，但 `we5.i#e(p4, true)` 会**原地**
    `put` 14 个 id（`we5\i.java:14-29`），数组会越刷越长。改成快照 `List<String>` 后每次重建。
 
+## 架构重构与并发/热重载修复回归（2026-11-29）
+
+重构后（`runtime/` + `targets/` + `features/` + `probes/` 分层、并发与热路径优化、`module.prop` 单一版本源）在 `1b862d7c`（小米 `23117RK66C`）安装 `app-debug.apk` 冷启动回归验证（酷狗 `20.6.4` / `versionCode=20649`，LSPosed `v2.2.1` API 102，`cache/kugouhook.audit` 开启，`flags` 为 `reward.probe=1, reward.autoClaim=1`）：
+
+- **启动与加载**：`pid=3835`，冷启动 `TotalTime=1733ms` 正常进入 `MediaActivity`；子进程 `com.kugou.android.support`（`pid=4134`）按门禁跳过未注入；`AndroidRuntime:E` 无错误。
+- **构建身份与装配摘要**：
+  - `module: v0.1.4 (versionCode=5) apk=/data/app/~~1q1t4u0QXZbqZcRPMZSmZA==/io.github.daititii.kugouhook-abtUGay4X8M-U_sCJ1zgHQ==/base.apk`
+  - `host versionCode=20649 matches the audited build`
+  - `install summary: hooks installed=53 skipped=0`（全部 12 组核心 Feature + `reward-probe` + `browse-probe` 零跳过挂载；`ui-probe` 按默认关闭跳过）。
+- **冷启动首屏实测命中**（来自 `logcat` 与 `cache/kugouhook.log`）：
+  - `splash.block.onADFetch`：`blocked splash onADFetch (onNoAD returned)`
+  - `splash.gate.content`（命中 3 次）：`blocked operation splash (content gate -> false)`
+  - `vip.ui.homeMstcIcon`：`suppressed home MSTC icon ad (HomeMstcIconHelper#l -> return)`
+  - `vip.ui.audiobookBadge`：`hidden audiobook VIP badge`
+  - `vip.ui.homeBadge`：`hidden home VIP badge`
+  - `vip.ui.carrierOperation`：`suppressed home operation promo text=[1分钱领超级会员]` / `hidden home operation promo`
+  - `ad.add.filter` / `ad.addAll.filter` / `vip.ui.keepBadgeHidden` / `reward.autoClaim.qualification`（`left=51297s used=8/10 canShow=1 task=Surprisetask`）均正常触发且无 `WARN`/`ERROR`。
+- **本轮未覆盖项**：本次仅执行冷启动冒烟（未手工切换至「我的」页、评论区、播放页、搜索页逐一触发页面级规则，也未触发 LSPosed 原地热重载验证 `onHotReloading`）。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。

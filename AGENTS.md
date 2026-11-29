@@ -98,10 +98,9 @@ git config --local credential.helper '!/g/hook_test/_artifacts/gh-cred.sh'
 | 同版本重建 | 手动触发 + 勾 `force` | 删旧 Release 重建；不勾则失败并提示升版本 |
 | 上 LSPosed 模块列表 | `pwsh scripts/publish-lsposed.ps1` | 同步到镜像仓库，站点才会显示新版本 |
 
-**版本号必须两处同步改**，CI 第一步就比对：
+**版本号以 `module.prop` 为单一数据源**，`app/build.gradle.kts` 在配置期读取并注入 `BuildConfig` 与 `defaultConfig`（CI 也会校验 `build.gradle.kts` 未重新引入硬编码数字）：
 
-- `app/src/main/resources/META-INF/xposed/module.prop` 的 `version` / `versionCode`（LSPosed 读）
-- `app/build.gradle.kts` 的 `versionName` / `versionCode`（Android 读）
+- `app/src/main/resources/META-INF/xposed/module.prop` 的 `version` / `versionCode`（唯一需要修改的地方）
 
 签名材料在 `%LOCALAPPDATA%\KugouHook\Signing\`（`release.jks` + DPAPI 保护的
 `release-password.dpapi`），仓库 Actions secrets 已配置。**任何情况下不打印密钥、口令或 token。**
@@ -222,7 +221,7 @@ $apk = 'G:\hook_test\kugou-20649-base.apk'
 找广告/弹窗的入口时，**不要靠反编译猜类名**。正确顺序是：
 
 1. 写 `cache/kugouhook.flags` 内容 `ui.probe=1`，冷启动。
-2. `UiProbeHooks` 会 hook `Dialog.show`、`PopupWindow.showAtLocation`、`SurfaceView` 构造，
+2. `UiProbeFeature` 会 hook `Dialog.show`、`PopupWindow.showAtLocation`、`SurfaceView` 构造，
    命中时打印**去掉系统帧的调用栈**——宿主自己的类名和调用链直接出现在日志里。
 3. 按日志里的类名做单类反编译（`rust_ASC getclass`），确认该拦哪一处。
 4. 拦完在界面上肉眼确认，**不要用"日志有 hit"当作成功**。

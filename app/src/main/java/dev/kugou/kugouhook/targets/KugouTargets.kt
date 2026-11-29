@@ -1,0 +1,237 @@
+package dev.kugou.kugouhook.targets
+
+/**
+ * 酷狗宿主符号与资源 ID 契约。
+ *
+ * 将所有随宿主版本漂移的混淆类名、方法名、字段名及 `0x7f0a...` 控件 ID 集中于此，
+ * 与 `features/`、`probes/` 里的业务拦截逻辑隔离。未来若需接入跨版本 DexKit 兜底，
+ * 只需替换或扩展此层即可。
+ */
+object KugouTargets {
+    const val TARGET_PACKAGE = "com.kugou.android"
+
+    /** 逆向分析对应的宿主版本（酷狗 20.6.4 / versionCode 20649）。 */
+    const val AUDITED_VERSION_CODE = 20649L
+
+    object FeedAd {
+        const val COW_LIST = "java.util.concurrent.CopyOnWriteArrayList"
+        const val FEED_BEAN_PACKAGE = "com.kugou.android.app.newtingtab.bean."
+        const val AD_MODULE_MARK = "_ad"
+        const val AD_CLASS_MARK = "AdBean"
+        const val MODULE_FIELD = "module"
+
+        val INNER_AD_BINDERS = listOf(
+            "com.kugou.android.app.newtingtab.binder.c",
+            "com.kugou.android.app.newtingtab.binder.d",
+        )
+        const val BINDER_CREATE_METHOD = "h0"
+        const val BINDER_BIND_METHOD = "g0"
+    }
+
+    object MineBanner {
+        const val DELEGATE = "com.kugou.android.ads.mine.dynamicbannerad.MineAdBannerMainDelegate"
+        const val GET_AD_METHOD = "i"
+        const val SET_AD_METHOD = "i0"
+    }
+
+    object Splash {
+        const val LISTENER =
+            "com.tencentmusic.ad.integration.operationsplash.operationSplash.controller.TMEOperSplashAdListener"
+        // 20.6.4 的具体分发器把成功素材回调和 onNoAD 分发给同一批监听器。
+        const val DISPATCHER = "ce.f"
+        const val AD_ERROR = "com.tencentmusic.ad.integration.error.AdError"
+        const val ON_NO_AD_METHOD = "onNoAD"
+        const val NO_AD_CODE = 204
+        val FETCH_CALLBACKS = mapOf(
+            "onADFetch" to
+                "com.tencentmusic.ad.integration.operationsplash.operationSplash.TMEOperSplashAdAsset",
+            "onADFetchWithResult" to "com.qq.e.tg.splash.SplashOrder",
+        )
+
+        /** BaseSplashUnitAgent#e0() 里判断这次开屏有没有运营内容的静态工具类。 */
+        const val CONTENT_GATE_HELPER = "yk0.g"
+        const val CONTENT_GATE_METHOD = "e"
+        const val SPLASH_V4 = "com.kugou.android.splash.entity.v4.SplashV4"
+    }
+
+    object CommentAd {
+        const val HOST = "com.kugou.android.app.player.comment.CommentADFragment"
+        const val ENTRY_METHOD = "ZT"
+        val WRITERS = listOf(
+            "cU" to "com.kugou.android.ads.model.bean.a\$b",
+            "dU" to "com.kugou.android.ads.model.bean.a\$e",
+        )
+    }
+
+    object PlayerAd {
+        const val RESULT = "com.kugou.android.ads.model.bean.PlayerIpAdResult"
+        const val PLAY_CARD = "com.kugou.android.ads.model.bean.PlayerIpAdResult\$PlayerCard"
+        const val PLAY_CARD_GET_ADS = "getAds"
+        const val TOP_BUBBLE_GETTER = "getPlay_top_bubble"
+        const val LIVE_CONTROLLER = "com.kugou.android.app.player.domain.ad.PlayerADController\$i"
+        const val LIVE_CALLBACK_METHOD = "b"
+        const val VOID_CLASS_NAME = "java.lang.Void"
+    }
+
+    object UpdatePrompt {
+        const val MANAGER = "com.kugou.version.upgrade.b"
+        const val SHOW_DIALOG_METHOD = "k"
+        const val FORCE_UPDATE_METHOD = "o"
+        const val ALERT_MODE_METHOD = "b"
+    }
+
+    object HomePromo {
+        const val HOME_QUICK_HOLDER =
+            "com.kugou.android.app.newtingtab.binder.QuickItemViewBinder\$QuickItemViewHolder"
+        const val TING_REC_QUICK_BEAN = "com.kugou.android.app.newtingtab.bean.TingRecQuickBean"
+        const val HOME_BADGE_BIND_METHOD = "S6"
+        const val HOME_VIP_BADGE_ID = 0x7f0a5b87 // id/s69
+
+        const val CARRIER_BUBBLE_METHOD = "S7"
+        const val CARRIER_DATA_FIELD = "k1"
+        const val CARRIER_REC_TEXT_FIELD = "rec_text"
+
+        const val OPERATION_SLOT_FIELD = "N0"
+        const val OPERATION_BIND_METHOD = "y7"
+        const val HOME_OPERATION_AD_ID = 0x7f0ad85a
+        const val OPERATION_BEAN_SIMPLE_NAME = "HomeUserInfoAdBean"
+        const val OPERATION_ICON_TEXT_GETTER = "getIcon_text"
+
+        const val HOME_PROMO_PREPARE_CLASS = "pc5.j"
+        const val HOME_PROMO_PREPARE_METHOD = "J"
+
+        const val HOME_MSTC_HELPER = "com.kugou.android.ads.homeicon.HomeMstcIconHelper"
+        const val HOME_MSTC_REQUEST_METHOD = "l"
+    }
+
+    object MinePromo {
+        const val MINE_BADGE_DELEGATE = "us.td"
+        const val USER_INFO_HELPER = "com.kugou.android.app.navigation.UserInfoHelper"
+        const val LIFECYCLE_PARAM = "ge1.a"
+        const val MINE_BADGE_METHOD = "l"
+        const val MINE_VIP_BADGE_ID = 0x7f0a5451 // id/qtc
+        const val MINE_VIP_CONTAINER_ID = 0x7f0a5452 // id/qtd
+
+        const val AUDIOBOOK_HOLDER = "hs.d"
+        const val AUDIOBOOK_MODEL = "hs.c"
+        const val AUDIOBOOK_BIND_METHOD = "n"
+        const val AUDIOBOOK_SLOT_FIELD = "h"
+        const val BOOK_VIP_CONTAINER_ID = 0x7f0ad87a // id/hnv1
+        const val BOOK_VIP_BADGE_ID = 0x7f0a5b86 // id/s68
+
+        const val MINE_CARDS_DELEGATE = "us.dd"
+        const val MINE_CARDS_ON_CREATE_VIEW = "R"
+        const val MINE_CARDS_ROOT_FIELD = "C"
+        const val MINE_VIP_CARD_ID = 0x7f0adb36 // id/hxb1
+        const val MINE_COIN_CARD_ID = 0x7f0ad867 // id/hnm0
+
+        /** 「我的」页下拉刷新头，内嵌 PAG 动画 / webp 静图作为金币广告皮肤。 */
+        const val PAG_REFRESH_HEADER = "com.kugou.android.app.tabting.x.mine.PAGRefreshHeaderView"
+        val MINE_REFRESH_ARTWORK_GETTERS = listOf(
+            "getConfigMineRefreshPagUrl",
+            "getConfigMineRefreshImgUrl",
+        )
+
+        /** 下拉到底、回弹进入金币中心的回调。 */
+        const val MINE_COIN_ENTER = "com.kugou.android.app.tabting.x.mine.i\$e"
+        const val MINE_COIN_ENTER_METHOD = "run"
+    }
+
+    object PlayerPromo {
+        const val MINI_PLAYER_RENDERER = "uc.l0"
+        const val MINI_PLAYER_CONTACT = "com.kugou.framework.musicfees.vip.contact.e"
+        const val MINI_PLAYER_PARAMS = "uc.r0"
+        const val MINI_PLAYER_TEXT = "com.kugou.framework.musicfees.vip.contact.d"
+        const val KOTLIN_REF_BOOLEAN = "kotlin.jvm.internal.z"
+        const val MINI_PLAYER_RENDER_METHOD = "r"
+        const val MINI_PLAYER_VIP_PROMPT_ID = 0x7f0a6d0f // id/vfi
+
+        const val FEE_STRENGTHEN_DELEGATE =
+            "com.kugou.framework.musicfees.feestrengthen.FeeStrengthenBarDelegate"
+        const val FEE_STRENGTHEN_MODEL = "fe5.a"
+        const val FEE_STRENGTHEN_BIND_METHOD = "n0"
+        const val FEE_STRENGTHEN_SLOT_FIELD = "d"
+        const val FEE_BANNER_ID = 0x7f0a634d // id/tm1
+        const val FEE_BANNER_COPY_ID = 0x7f0a6351 // id/tm5
+
+        const val SPECIAL_HEADER_MANAGER =
+            "com.kugou.android.netmusic.bills.special.superior.manager.SpecialHeaderAdManager"
+        const val SPECIAL_HEADER_CLOSE_FLAG = "f"
+
+        /** 蓝牙 A2DP 连接后统一聚合弹窗的管理者。 */
+        const val BT_AGGREGATION_MGR =
+            "com.kugou.android.app.eq.userattraction.SoundEffectAndIotDialogAggregationMgr"
+        const val BT_PROMO_METHOD = "J"
+
+        const val QUEUE_LAYOUT = "com.kugou.android.app.player.domain.queue.QueueListSlidingLayout"
+        const val QUEUE_BANNER_FIELD = "e0"
+        const val QUEUE_UPDATE_METHOD = "I0"
+        const val QUEUE_VIP_BANNER_ID = 0x7f0aafe3 // QueueListSlidingLayout.e0
+
+        const val PLAYBAR_OWNER = "com.kugou.android.app.playbar.e1"
+        const val PLAYBAR_TRIAL_METHOD = "v"
+        const val PLAYBAR_TRIAL_FIELD = "j"
+        const val PLAYBAR_TRIAL_LABEL_ID = 0x7f0acb8e
+
+        const val FEE_FRONT_UTILS =
+            "com.kugou.framework.musicfees.feefront.FeeFrontInterceptDialogUtils"
+        const val FEE_FRONT_RUNNER = "$FEE_FRONT_UTILS\$a"
+        const val FEE_FRONT_TARGET_FIELD = "d"
+        const val FEE_FRONT_ORIGIN_METHOD = "V"
+        const val SHOPPING_CART = "com.kugou.common.musicfees.framework.IShoppingCart"
+        const val FEE_FRONT_POLICY = "qg3.i"
+        const val FEE_FRONT_ENTITY =
+            "com.kugou.framework.musicfees.feefront.FeeFrontInterceptDialogEntity"
+        const val FEE_FRONT_OPTIONS =
+            "com.kugou.framework.musicfees.feefront.FeeFrontTingThreeEntity"
+        const val FEE_INTERCEPT_ACTIVITY =
+            "com.kugou.framework.musicfees.ui.feeintercept.FeeInterceptWebActivity"
+    }
+
+    object SearchAd {
+        const val SEARCH_MAIN_FRAGMENT = "com.kugou.android.netmusic.search.SearchMainFragment"
+        const val SEARCH_BANNER_AD =
+            "com.kugou.android.netmusic.search.bannerad.BannerAdPresenter\$s"
+        const val SEARCH_SLOT_FIELD = "q0"
+        const val SEARCH_BIND_METHOD = "Td"
+        const val SEARCH_HOME_CONTENT_ID = 0x7f0a68fa // id/uo_
+    }
+
+    object AutoClaim {
+        const val REWARD_API_CLASS = "we5.i"
+        const val QUALIFICATION_METHOD = "n"
+        const val SUBMIT_REWARD_METHOD = "k"
+    }
+
+    object Probes {
+        const val REWARD_ORCHESTRATOR =
+            "com.kugou.framework.musicfees.utils.StrenDialogPlayAdVideoManager"
+        const val REWARD_ORCHESTRATOR_METHOD = "G"
+        const val REWARD_ENTITY = "com.kugou.framework.musicfees.freelisten.rewardad.entity.e"
+        const val REWARD_RECORD_MANAGER =
+            "com.kugou.framework.musicfees.freelisten.rewardad.RewardAdFreeListenRecordManager"
+        const val STEP_DURATION_METHOD = "L0"
+        const val RECORD_COUNT_METHOD = "K0"
+
+        const val BRIDGE =
+            "com.kugou.android.app.flexowebview.jsbridge.webcallhandlers.pagejump.BusinessJumpBridgeHandler"
+        const val BRIDGE_MANAGER = "com.kugou.android.app.flexowebview.jsbridge.WebBridgeManager"
+        const val BRIDGE_DISPATCH_METHOD = "h"
+        const val BRIDGE_REQUEST_TYPE = "wo.a"
+        const val JS_EXTERNAL =
+            "com.kugou.android.app.flexowebview.AbsBaseFlexoWebFragment\$JavaWebExternal"
+        const val TANGRAM_PARAMS = "com.qq.e.tg.tangram.action.TangramAdActionParams"
+        const val GDT_LP_LISTENER = "com.qq.e.comm.plugin.base.ad.c.c"
+        const val WEB_CALLBACK = "com.kugou.common.web.IKugouBaseWebCallback"
+
+        val AD_CARD_MARKERS = intArrayOf(
+            0x7f0acb5a, // giw0 标题栏
+            0x7f0acb5b, // giw1 图片区
+            0x7f0acb60, // giz0 关闭按钮
+        )
+        val PLAYLIST_PROMO_MARKERS = intArrayOf(
+            0x7f0a0123, // b9s 歌单头部推广条
+            0x7f0a634d, // tm1 会员歌曲提示条
+        )
+    }
+}

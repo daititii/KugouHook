@@ -1,23 +1,12 @@
-package dev.kugou.kugouhook
+package dev.kugou.kugouhook.runtime
 
 import java.io.File
 
 /**
  * 运行期开关：`<hostDataDir>/cache/kugouhook.flags`，`key=0|1`，`#` 开头为注释。
  *
- * ## 为什么需要它
- *
- * 观测类 hook（比如 [hooks.UiProbeHooks]）在排查阶段有用，长期开着却是纯开销。
- * 没有运行期开关时，开关它的唯一办法是重新出包、装机、冷启动 ——
- * 一轮下来几分钟，而且每换一个开关都要重来一遍。
- *
  * 文件不存在时全部走 [defaults]，模块行为与没有这个机制时完全一致。
- *
- * ## 为什么把默认值写在代码里
- *
- * 宿主 cache 目录可能因为清数据、换设备而消失。此时程序必须仍能判断"该不该开"，
- * 不能因为读不到文件就变成另一种行为。所以 `defaults` 是唯一真相，
- * 文件只做覆盖。
+ * 宿主 cache 目录可能因为清数据、换设备而消失，因此 `defaults` 是唯一真相，文件只做覆盖。
  */
 class Flags(hostDataDir: String?) {
 
@@ -74,18 +63,14 @@ class Flags(hostDataDir: String?) {
     companion object {
         private const val FLAG_FILE = "kugouhook.flags"
 
-        /**
-         * 观测 hook 的默认值。排查时用 flags 文件打开，平时关闭。
-         *
-         * `reward.skipBrowse5s` / `reward.skipBrowseClick` 是**行为改动**，不是观测，
-         * 所以默认关、且不随 `reward.probe` 一起开：探针只打印，跳关会少等 5 秒。
-         */
+        const val UI_PROBE = "ui.probe"
+        const val REWARD_PROBE = "reward.probe"
+        const val REWARD_AUTO_CLAIM = "reward.autoClaim"
+
         private val defaults = mapOf(
-            "ui.probe" to false,
-            "reward.probe" to false,
-            "reward.skipBrowse5s" to false,
-            "reward.skipBrowseClick" to false,
-            "reward.autoClaim" to false
+            UI_PROBE to false,
+            REWARD_PROBE to false,
+            REWARD_AUTO_CLAIM to false
         )
     }
 }
