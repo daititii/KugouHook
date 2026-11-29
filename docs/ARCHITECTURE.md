@@ -16,8 +16,10 @@ app/src/main/java/dev/kugou/kugouhook/
     ├── AdHooks.kt          推荐流广告：CopyOnWriteArrayList.add(E) 过滤
     ├── MineBannerHooks.kt  「我的」页动态 banner：delegate 返回 null
     ├── SplashAdHooks.kt    开屏运营广告：素材成功回调改走 onNoAD
-    └── VipPromptHooks.kt   会员促销界面：会员标、运营卡片、队列推广、
-                            购买弹窗、迷你栏试听提示（版本限定）
+    ├── VipPromptHooks.kt   会员促销界面：会员标、运营卡片、队列推广、
+    │                       购买弹窗、迷你栏试听提示（版本限定）
+    ├── AutoClaimHooks.kt   「免费听」按时长按需补：直接调宿主发奖 API
+    └── *ProbeHooks.kt      观测探针（默认关，由 kugouhook.flags 打开）
 ```
 
 分层很简单：`KugouModule` 负责**什么时候**装，`hooks/*` 负责**装什么**，
@@ -159,6 +161,73 @@ app/src/main/java/dev/kugou/kugouhook/
 
 队列横幅同理：`dyt0` 是队列内容容器，隐藏它会连歌曲列表一起消失；
 真正要隐藏的是专用的 `e0`，通过 `QueueListSlidingLayout#I0(boolean)` 定位。
+
+### AutoClaimHooks
+
+这一组和上面所有组都不同：**它不隐藏任何东西，它替用户去领时长。**
+
+「免费听模式」里有个「点击浏览 N 秒领时长」的日任务。正常流程是点进广告 → 等 5 秒 →
+SDK 回调 → 宿主发奖。这条链路上的 5 秒门槛全在 H5 的 JS 里，Java 侧一个 hook 点都没有
+（详见 [REVERSE-NOTES.md](REVERSE-NOTES.md) 的「免费听领时长」一节）。
+
+但**发奖那一刻的调用是纯 Java 的**：`we5.i#k`，一个 15 参数的静态方法，在整个宿主里
+只有一个调用方（`StrenDialogPlayAdVideoManager$n:49`）。所以做法不是"跳过广告"，
+而是**根本不进广告**，直接调宿主自己的发奖方法：
+
+```kotlin
+we5.i#k("", "", taskId, 0, 1, 0, extJson, "", 0L, uuid, "02", 0L, 36L, false, null)
+```
+
+关键点在 `p34`（第 7 个参数 `extJson`）。`we5\i.java:424-433`：
+
+```java
+if (TextUtils.isEmpty(p34)) {
+    // ...走正常算法，最后算出 v1_7，并写 auth_sign
+    v12_3.put("auth_sign", MD5(kugouid + v1_7 + <宿主内置盐值>));
+} else {
+    JSONObject v1_9 = new JSONObject(p34);
+    v5_1 = v1_9.optInt("seconds");          // ← seconds 由调用方给
+    // 把所有 key 原样 put 进请求体
+    v1_7 = v5_1;
+}
+```
+
+也就是说 `extJson` 非空时，`seconds` 直接取我们给的值，**`auth_sign` 这个分支根本不写**。
+服务端只做 `s_seconds < c_seconds` 的上限校验，不管我们是不是真的浏览了 5 秒。
+
+`p31`（`extraSeconds`）必须给 0。`we5\i.java:265-309` 里 `(p31 & 1/2/4)` 会分别追加
+ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真的点了广告"
+才该拿的，这里不该伪造。
+
+**策略是按需补，不是能领就领。** 唯一的硬约束是次数（服务端 `usedTimes` vs `number=10`），
+每次请求固定消耗 1 次，与报多少秒无关。所以"能领就领"等于一开机就把当天额度烧光。
+现在的逻辑是：
+
+- 剩余时长 **< 1800s（0.5h）** 才动手，一次补 **10800s（3h）**；
+- 一个枯水期只补一次，补完剩余变正，阈值自然不再触发；
+- 失败冷却 10 分钟；`canShow != 1` 或 `usedTimes >= number` 直接停手。
+
+**剩余时长不能用 `RewardAdFreeListenTimeManager#g()`。** 它的 `a` 字段只在 `o()` 里赋值，
+领取之后不会重算，会一直停在旧值上，导致"刚补完又立刻判定该补"。这里改用发奖资格响应里的
+`authLeftSeconds`（服务端算好的剩余秒数），缓存后按 `SystemClock.elapsedRealtime()`
+自然衰减，不依赖服务器与手机的时钟对齐。
+
+**`tasks_id` 数组必须每次重建。** `we5.i#e(p4, p5)` 在 `p5` 为 true 时会**原地**
+`put` 14 个额外 id（`we5\i.java:14-29`），复用同一个 `JSONArray` 会让它每次刷新都变长。
+代码里只快照 `List<String>`，每次 new 一个新的数组。
+
+驱动方式是独立的 daemon 线程，不用 `Handler` / `Timer` —— 宿主会抢主 Looper
+（`com.kugou.snow.LooperThreadThief.snowLoop`），任何依赖主线程时序的设计都不稳。
+
+## 观测探针
+
+`UiProbeHooks` / `RewardProbeHooks` / `BrowseProbeHooks` / `BrowseTaskHooks` 只打印不动作，
+由 `cache/kugouhook.flags` 里的 `ui.probe` / `reward.probe` 控制。它们的存在是为了
+"先在日志里看清真实调用，再决定拦哪一处"，而不是靠反编译猜类名。
+
+`BrowseTaskHooks` 是一条**已验证失效**的路，留档用：它 hook 的是 TME SDK 的
+`com.qq.e.comm.plugin.util.bu#b(long)`，命中数恒为 0 —— 那个 5 秒门槛在 H5 的 JS 里，
+Java 侧根本没有对应入口。留着是为了避免以后有人再走一遍。
 
 ## 广告位总表：19 个位置名
 

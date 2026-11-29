@@ -7,9 +7,13 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import dev.kugou.kugouhook.hooks.AdHooks
+import dev.kugou.kugouhook.hooks.AutoClaimHooks
+import dev.kugou.kugouhook.hooks.BrowseProbeHooks
+import dev.kugou.kugouhook.hooks.BrowseTaskHooks
 import dev.kugou.kugouhook.hooks.CommentAdHooks
 import dev.kugou.kugouhook.hooks.MineBannerHooks
 import dev.kugou.kugouhook.hooks.PlayerAdHooks
+import dev.kugou.kugouhook.hooks.RewardProbeHooks
 import dev.kugou.kugouhook.hooks.SplashAdHooks
 import dev.kugou.kugouhook.hooks.SplashGateHooks
 import dev.kugou.kugouhook.hooks.UiProbeHooks
@@ -139,6 +143,19 @@ class KugouModule : XposedModule() {
         // 观测钩子：默认关闭，由 kugouhook.flags 的 ui.probe 控制。
         runCatching { UiProbeHooks(resolver, hm, log, flags).install() }
             .onFailure { log.error("UiProbeHooks failed", it) }
+        // 激励视频领奖链路的观测：只打印不发奖，由 reward.probe 控制。
+        runCatching { RewardProbeHooks(resolver, hm, log, flags).install() }
+            .onFailure { log.error("RewardProbeHooks failed", it) }
+        // 「点击浏览 N 秒」任务链路的观测：H5 桥 + GDT 落地页回调，由 reward.probe 控制。
+        runCatching { BrowseProbeHooks(resolver, hm, log, flags).install() }
+            .onFailure { log.error("BrowseProbeHooks failed", it) }
+        // 「点击浏览 5 秒」的跳过：作用在 TME SDK 的 ClickReadMode 上，
+        // 不动酷狗自己的发奖逻辑，也不改 UiInfo（那是 12 种激励样式共用的）。
+        runCatching { BrowseTaskHooks(resolver, hm, log, flags).install() }
+            .onFailure { log.error("BrowseTaskHooks failed", it) }
+        // 直接调宿主发奖 API 领时长，不经过广告播放。由 reward.autoClaim 控制。
+        runCatching { AutoClaimHooks(resolver, hm, log, flags).install() }
+            .onFailure { log.error("AutoClaimHooks failed", it) }
         if (versionCode == AUDITED_VERSION_CODE) {
             runCatching { VipPromptHooks(resolver, hm, log).install() }
                 .onFailure { log.error("VipPromptHooks failed", it) }

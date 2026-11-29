@@ -74,9 +74,18 @@ class Flags(hostDataDir: String?) {
     companion object {
         private const val FLAG_FILE = "kugouhook.flags"
 
-        /** 观测 hook 的默认值。排查时用 flags 文件打开，平时关闭。 */
+        /**
+         * 观测 hook 的默认值。排查时用 flags 文件打开，平时关闭。
+         *
+         * `reward.skipBrowse5s` / `reward.skipBrowseClick` 是**行为改动**，不是观测，
+         * 所以默认关、且不随 `reward.probe` 一起开：探针只打印，跳关会少等 5 秒。
+         */
         private val defaults = mapOf(
-            "ui.probe" to false
+            "ui.probe" to false,
+            "reward.probe" to false,
+            "reward.skipBrowse5s" to false,
+            "reward.skipBrowseClick" to false,
+            "reward.autoClaim" to false
         )
     }
 }

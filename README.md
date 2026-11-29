@@ -2,8 +2,6 @@
 
 面向酷狗音乐 Android 客户端的 LSPosed 模块，用于隐藏广告和会员促销提示。
 
-只改界面：不改变会员状态、不延长试听时间、不修改播放权限、不干预任何服务端校验。
-
 ## 功能
 
 - 推荐流内嵌广告卡与竞品 banner
@@ -19,6 +17,24 @@
 - 迷你播放栏的试听提示
 
 播放行为不变：会员歌曲仍按酷狗原有逻辑试听或跳转。
+
+## 可选：免费听「按需补时长」
+
+「免费听模式」里有个「点击浏览 N 秒领时长」的日任务。它的 5 秒门槛写在 H5 页面的 JS 里，
+Java 侧没有可 hook 的入口；但**发奖调用本身是纯 Java 的**，所以这一项绕开了广告播放，
+直接调宿主自己的发奖方法。原理和维护须知见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+默认**关闭**，因为它会消耗账号的每日领取次数。想开就在
+`/data/data/com.kugou.android/cache/kugouhook.flags` 里加一行：
+
+```
+reward.autoClaim=1
+```
+
+行为：剩余免费听时长低于 **0.5 小时**时，自动补 **3 小时**；一次枯水期只补一次，
+失败冷却 10 分钟，次数用尽或服务端不允许时自动停手。
+
+次数上限（`number=10`）和每天是否重置都由服务端下发，模块只读不猜。
 
 ## 兼容范围
 
@@ -57,6 +73,10 @@ adb shell su -c 'touch /data/data/com.kugou.android/cache/kugouhook.audit'
 ```
 
 再冷启动一次，日志里会出现 `hook hit`。
+
+`cache/kugouhook.flags` 是运行期开关文件（`key=1` 为开，`#` 开头是注释），
+改完不需要重新打包，冷启动即生效。可用键：`reward.autoClaim`（见上文，默认关）、
+`ui.probe` / `reward.probe`（观测探针，只打印不改行为，默认关）。
 
 ## 构建
 

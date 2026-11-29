@@ -409,6 +409,42 @@ hook hit[3]: vip.ui.homeMstcIcon
 > 实际是宿主自己下发的运营素材，与模块无关 —— 用户确认"之前就有"。教训是
 > **看到可疑 UI 先关模块做对照，再下结论**，不要先假设是自己改坏的。
 
+## 免费听「按需补时长」（2026-11-29）
+
+这套逻辑不隐藏任何界面，它替用户去领时长。由 `cache/kugouhook.flags` 里的
+`reward.autoClaim=1` 打开，默认关闭。
+
+**验收的是"不该动手时确实没动手"**，因为当前账号剩余时长远高于阈值：
+
+```
+flags: defaults=[ui.probe=0, reward.probe=0, reward.skipBrowse5s=0, reward.skipBrowseClick=0, reward.autoClaim=0]
+       file=[reward.probe=1, reward.autoClaim=1, reward.probeCeiling=0]
+auto claim enabled (need-based): top up 10800s when remaining < 1800s, bypassing ad playback
+auto claim: qualification left=52847s used=8/10 canShow=1 task=Surprisetask
+```
+
+剩余 52847s（约 14.7 小时），远高于 1800s 阈值。连续两轮 60s 看门狗 tick 都**没有**
+发起提交，只留下上面那一行资格快照。线程存活确认：
+
+```
+$ adb shell su -c 'ps -T -p 48220' | grep Kugou
+u0_a318  48220 48469 ... futex_wait_queue 0 S KugouAutoClaimW
+```
+
+线程名被内核截断成 15 字符（`KugouAutoClaimWatch` → `KugouAutoClaimW`），
+状态 `futex_wait` 说明在正常 sleep，不是卡死。
+
+**未验收的部分**：阈值触发后的实际补发。要验它得等到剩余 < 0.5h，或者临时把阈值调高 ——
+两者这次都没做，所以「触发 → 提交 → 到账」这一段仍然只有 21:22 那次手动实测
+（`granted=36000s detail=dynamic task, 1800,36000,s_seconds < c_seconds`）作为依据。
+
+**验证过程中修掉的两个真问题**：
+
+1. 剩余时长原本读 `RewardAdFreeListenTimeManager#g()`，但它的 `a` 字段只在 `o()` 里赋值，
+   领取后不重算。补完会立刻又判定"该补"，反复烧额度。改用资格响应的 `authLeftSeconds`。
+2. `tasks_id` 原本复用 `we5.i#n` 的原始 `JSONArray`，但 `we5.i#e(p4, true)` 会**原地**
+   `put` 14 个 id（`we5\i.java:14-29`），数组会越刷越长。改成快照 `List<String>` 后每次重建。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。

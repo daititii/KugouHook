@@ -455,7 +455,114 @@ python -u frida\run.py js\v11_fixed.js --java
 
 ---
 
-## 十一、局限
+## 十一、免费听「浏览领时长」：5 秒门槛在哪，以及为什么最后没用它
+
+这一段是 2026-11-29 的完整实验记录。结论先说：**5 秒门槛在 H5 的 JS 里，Java 侧无 hook 点；
+但发奖调用本身是纯 Java 的，直接调它比跳过广告更彻底。**
+
+### 11.1 走错的三条路（命中数全为 0）
+
+目标是"跳过 5 秒浏览"，所以一开始全在找那个 5 秒倒计时。三条路全部失败：
+
+| 尝试 | 目标 | 结果 |
+|---|---|---|
+| 1 | TME ClickReadMode：`r5.o#a(long)`、`r5.d#c(boolean)` | hit=0 |
+| 2 | `BusinessJumpBridgeHandler` 的 `@WebCallCmd` 方法、`WebBridgeManager#h(wo.a)` | hit=0 |
+| 3 | GDT 落地页倒计时 `com.qq.e.comm.plugin.util.bu#b(long)` | hit=0 |
+
+**第 1 条错在**：这条 GDT Tangram 广告链路根本不进 TME SDK，它是 H5。
+**第 2 条错在**：任务页不走 `@WebCallCmd` 反射分发。
+**第 3 条错在**：`landingPageRewardLeftTime` 不在实测的 `setRewardParams` JSON 里，
+所以那个内部类 `g$c` 从来没被构造过。
+
+### 11.2 决定性证据：任务页是 WebView
+
+`uiautomator dump` 拿到的节点里，`newSupriceGdtTask10` / `newSupriceGdtTask11` 看着像原生 id。
+但：
+
+1. 这两个节点之前有 **2 个 WebView**；
+2. `aapt2 dump resources` 里**根本没有**这两个 id。
+
+所以它们是 H5 的 DOM id，不是 Android 资源 id。5 秒倒计时是页面里的 JS `setTimeout`，
+Java 层再怎么 hook 也碰不到。
+
+> 教训：`uiautomator dump` 出来的 id 长得像资源 id，不代表它是。
+> 用 `aapt2 dump resources` 反查一次就能证伪。
+
+### 11.3 转折点：发奖调用是纯 Java 的
+
+放弃"跳过 5 秒"之后，换个方向问：**发奖那一刻，宿主到底调了什么？**
+
+用 `RewardProbeHooks` 挂 `we5.i#n`（领资格）和 `we5.i#k`（发奖），实机抓到真实调用：
+
+```
+we5.i#k(arg0="" arg1="" arg2="DetailPageProcessBar" arg3=0 arg4=1 arg5=0
+        arg6={"seconds":10800,"receiveReason":8,"h5_source_id":13,
+              "gdtPlacement":"10061901","gdt_type_svar1":2}
+        arg7="" arg8=0 arg9="f6baa2d3-..." arg10="02" arg11=1795956518644
+        arg12=36 arg13=false arg14=null)
+ → status=1 seconds=10800
+   issued_detail='dynamic task, 1800,10800,s_seconds < c_seconds'
+```
+
+`we5.i#k` 在整个宿主里**只有一个调用方**（`StrenDialogPlayAdVideoManager$n:49`，全树确认）。
+也就是说，绕过广告播放直接调这个方法，等于让宿主自己走完发奖流程 ——
+kugouid、`user_auth`、dfid、`q36`、`clienttoken`、`auth_sign` 全在方法内部生成，
+外部一个密钥都不需要。
+
+### 11.4 `seconds` 是调用方可控的（上限探测实测）
+
+`we5\i.java:424-433` 是关键分支：
+
+```java
+if (TextUtils.isEmpty(p34)) {
+    // ...正常算法算出 v1_7
+    v12_3.put("auth_sign", MD5(kugouid + v1_7 + <宿主内置盐值>));
+} else {
+    JSONObject v1_9 = new JSONObject(p34);
+    v5_1 = v1_9.optInt("seconds");     // seconds 取自 extJson
+    // 所有 key 原样 put 进请求体
+    v1_7 = v5_1;
+}
+```
+
+`extJson` 非空时**连 `auth_sign` 都不写**。为了确认服务端到底放不放行，按递增值实测：
+
+| 报 `seconds` | 实得 | `issued_detail` |
+|---|---|---|
+| 1800 | 1800 | `1800,1800,s_seconds == c_seconds` |
+| 3600 | 3600 | `1800,3600,s_seconds < c_seconds` |
+| 10800 | 10800 | `1800,10800,s_seconds < c_seconds` |
+| 36000 | 36000 | `1800,36000,s_seconds < c_seconds` |
+
+**四个值全部原样通过，从未出现 `s_seconds > c_seconds`**。说明服务端只做上限校验，
+36000 也在上限内（`c_seconds` 的精确值没探到，但 `> 36000`）。
+
+10 小时那次在服务端确实落账：`authExpiredTime` 从 `1795976319` 变成 `1796012319`
+（正好 +36000），`authLeftSeconds` 从 `17793` 到 `53776`，界面刷新后显示约 14 小时。
+
+> 一个判断失误：中途看到截图上的 `04:53:54`，误以为 10 小时没到账。实际是截到了
+> 刷新过程中的旧帧，用户纠正"变了以后 14h"。**倒计时类的界面状态不能只看一帧就下结论。**
+
+### 11.5 唯一的硬约束是次数
+
+资格响应里 `usedTimes` 由**服务端维护**（实测 7 → 8），`number=10`。本地
+`RewardAdFreeListenRecordManager#K0()` 读的是 `RewardRecordData` 里的本地镜像，不是权威值。
+
+每次请求固定消耗 1 次，**与报多少秒无关**。所以"能领就领"策略会把当天额度一次烧光。
+最终实现改成按需：剩余 < 0.5h 才补 3h。3h 这个值选的是已实测通过的量级，
+不是探到的上限。
+
+页面上的"完成 4 个任务可领取 +2 小时"是另一个机制（一次性礼包，要求
+`total_number` 个任务全部完成），和这里的单次发奖不是一回事 ——
+单次补 36000s 在量级上完全压过它。
+
+**次数是否每日刷新，没有确认。** `usedTimes` 和 `number` 都由服务端下发，
+本地看不到跨天行为，只能等第二天冷启动后读第一行资格日志来判定。
+
+---
+
+## 十二、局限
 
 - **运行时注入只对当前进程有效**，重启 app 需重新注入。
 - **spawn 立即注入会卡死启动**，必须 `--delay`；这也意味着最开始的 1~2 秒内
