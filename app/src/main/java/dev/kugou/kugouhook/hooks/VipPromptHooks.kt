@@ -37,6 +37,7 @@ class VipPromptHooks(
     private val seenVipSongCount = AtomicBoolean()
     private val seenSpecialHeaderAd = AtomicBoolean()
     private val seenBluetoothPromo = AtomicBoolean()
+    private val seenHomeMstcIcon = AtomicBoolean()
     private val seenQueueBanner = AtomicBoolean()
     private val seenTrialLabel = AtomicBoolean()
     private val feeBanners = Collections.synchronizedMap(WeakHashMap<View, Unit>())
@@ -57,6 +58,7 @@ class VipPromptHooks(
         installFeeBanner()
         installSpecialHeaderAd()
         installBluetoothPromo()
+        installHomeMstcIcon()
         installQueueVipBanner()
         installPlaybarTrialLabel()
         installPlaybackPurchasePrompt()
@@ -476,6 +478,46 @@ class VipPromptHooks(
         hooks.install(id, method, requireVoid = true) { chain ->
             if (seenBluetoothPromo.compareAndSet(false, true)) {
                 log.info("suppressed bluetooth promotion dialog (Mgr#J -> return, device=[${chain.args.getOrNull(0)}])")
+            }
+            null
+        }
+    }
+
+    /**
+     * 推荐页顶栏第 2 个图标位的「网赚 icon」广告（`home_mstc_icon`）。
+     *
+     * ## 现象
+     *
+     * 搜索框右边那个位置，原生是一枚素色 T 恤图标（`id/vjm`），但运营素材下发时会
+     * 换成金色奖杯之类的**广告图**（`id/crc1`）。两者是**同一块坐标上的两个不同 View**，
+     * 宽度都不一样（原生 63px、广告 84px），点一下广告就回到原生 —— 因为它本来就只是
+     * 覆盖在原生入口上的素材。
+     *
+     * ## 为什么拦 `l(int)` 而不是隐藏 `crc1`
+     *
+     * `crc1` 藏在推荐页主布局 `layout/f_x` 里，由 `XTingMainLayout` 在构造时 inflate。
+     * 按 id 去隐藏它要等布局建完、素材加载完，中间会闪一次；而且它在 5 个 dex 里都有引用，
+     * 是块通用容器 id，按 id 拦容易误伤。
+     *
+     * `HomeMstcIconHelper#l(int)` 是这个广告位**唯一的请求入口**（10 个调用方分别对应
+     * 冷启动、切 tab、回前台、点刷新等时机），日志串就是 `"发起网赚icon请求"`。
+     * 在这里早退 = 请求不发、素材不加载、`crc1` 根本不会被填内容，
+     * 顶栏自然保持原生 T 恤。
+     *
+     * 注意拦的是**请求**不是展示：`n()` / `o()` 那些曝光统计也不会被走到，
+     * 不会产生"广告曝光了但没显示"的脏数据。
+     */
+    private fun installHomeMstcIcon() {
+        val id = "vip.ui.homeMstcIcon"
+        val helper = resolver.findClass("com.kugou.android.ads.homeicon.HomeMstcIconHelper")
+        val method = helper?.let { exactVoid(it, "l", Integer.TYPE) }
+        if (method == null) {
+            hooks.reportLoss(id, "HomeMstcIconHelper#l not found")
+            return
+        }
+        hooks.install(id, method, requireVoid = true) { _ ->
+            if (seenHomeMstcIcon.compareAndSet(false, true)) {
+                log.info("suppressed home MSTC icon ad (HomeMstcIconHelper#l -> return)")
             }
             null
         }

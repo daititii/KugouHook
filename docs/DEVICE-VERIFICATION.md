@@ -365,6 +365,50 @@ suppressed bluetooth promotion dialog (Mgr#J -> return, device=[NaN])
 
 命中的设备名 `NaN` 与截图里的标题完全一致，确认打进的就是那个弹窗的真实场景。
 
+## 推荐页顶栏的「网赚 icon」广告（`home_mstc_icon`）
+
+搜索框右边那个图标位（搜索 / **这里** / 信封 / 菜单）。
+
+**现象**：原生是一枚素色 T 恤（`id/vjm`），但运营素材下发时会换成金色奖杯之类的广告图
+（`id/crc1`）。两者是**同一块坐标上的两个不同 View**，宽度都不一样（原生 63px、广告 84px）——
+点一下广告就回到原生，因为它本来就只是覆盖在原生入口上的素材。
+
+这个位之前一直被漏掉：`q8.d` 的 19 个位里有 `home_mstc_icon`，但 ARCHITECTURE 里标的是"未验证"。
+
+**定位过程**（这次没靠猜，全程用探针）：
+
+1. uiautomator dump 发现两种态的 id 不同（`vjm` ↔ `crc1`），确认是两个 View 而不是换图。
+2. 给 `UiProbeHooks` 临时加 `ImageView#setImageResource` / `setImageDrawable` 探针，
+   只盯顶栏那 5 个 id，冷启动直接抓到调用栈：
+   `XTingMainLayout.x` → `v3.h/i`（`v3` 只是原生图标的皮肤管理器，不是广告）。
+3. `XTingMainLayout` 的方法表里有个决定性的回调：
+   `onEventMainThread(com.kugou.android.ads.homeicon.a)`，注释串写的是
+   `getHomeMstcIconInfo onEventMainThread()` —— 广告位名字直接出来了。
+4. 顺着 `HomeMstcIconHelper` 找到 `l(int)`，日志串是 `"发起网赚icon请求"`。
+
+**拦点**：`com.kugou.android.ads.homeicon.HomeMstcIconHelper#l(int)`，返回 void 直接早退。
+
+它是这个广告位**唯一的请求入口**，10 个调用方分别对应冷启动、切 tab、回前台、点刷新等时机，
+所以一处早退就能覆盖全部刷新路径。请求不发 → 素材不加载 → `crc1` 不会被填内容 → 保持原生 T 恤。
+曝光统计 `n()` / `o()` 也不会被走到，不会产生"曝光了但没显示"的脏数据。
+
+**验证结果**：
+
+```
+hook installed: vip.ui.homeMstcIcon -> ...HomeMstcIconHelper#l
+install summary: hooks installed=38 skipped=0
+hook hit[1]: vip.ui.homeMstcIcon
+suppressed home MSTC icon ad (HomeMstcIconHelper#l -> return)
+hook hit[2]: vip.ui.homeMstcIcon
+hook hit[3]: vip.ui.homeMstcIcon
+```
+
+冷启动 1 秒内连续命中 3 次（正常刷新节奏都被拦下），顶栏保持原生 T 恤图标。
+
+> 记录一个判断失误：初期误以为这个图标是模块某条规则"藏掉原生、露出广告"造成的。
+> 实际是宿主自己下发的运营素材，与模块无关 —— 用户确认"之前就有"。教训是
+> **看到可疑 UI 先关模块做对照，再下结论**，不要先假设是自己改坏的。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。
