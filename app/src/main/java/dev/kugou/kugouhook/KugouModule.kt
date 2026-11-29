@@ -9,6 +9,7 @@ import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import dev.kugou.kugouhook.hooks.AdHooks
 import dev.kugou.kugouhook.hooks.CommentAdHooks
 import dev.kugou.kugouhook.hooks.MineBannerHooks
+import dev.kugou.kugouhook.hooks.PlayerAdHooks
 import dev.kugou.kugouhook.hooks.SplashAdHooks
 import dev.kugou.kugouhook.hooks.SplashGateHooks
 import dev.kugou.kugouhook.hooks.UiProbeHooks
@@ -129,6 +130,9 @@ class KugouModule : XposedModule() {
         // 歌曲评论页信息流广告（comment_flow 位）：掐掉请求发起，不是隐藏 View。
         runCatching { CommentAdHooks(resolver, hm, log).install() }
             .onFailure { log.error("CommentAdHooks failed", it) }
+        // 播放页的三个广告位（play_card / play_top_bubble / mobile_live）。
+        runCatching { PlayerAdHooks(resolver, hm, log).install() }
+            .onFailure { log.error("PlayerAdHooks failed", it) }
         // 升级弹窗按 IVersionUpgrade 的接口语义拦截，不依赖具体控件 ID，因此不设版本门控。
         runCatching { UpdatePromptHooks(resolver, hm, log).install() }
             .onFailure { log.error("UpdatePromptHooks failed", it) }
