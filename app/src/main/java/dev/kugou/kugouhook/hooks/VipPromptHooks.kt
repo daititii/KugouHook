@@ -36,6 +36,7 @@ class VipPromptHooks(
     private val seenCarrierBanner = AtomicBoolean()
     private val seenVipSongCount = AtomicBoolean()
     private val seenSpecialHeaderAd = AtomicBoolean()
+    private val seenBluetoothPromo = AtomicBoolean()
     private val seenQueueBanner = AtomicBoolean()
     private val seenTrialLabel = AtomicBoolean()
     private val feeBanners = Collections.synchronizedMap(WeakHashMap<View, Unit>())
@@ -55,6 +56,7 @@ class VipPromptHooks(
         installCarrierBubble()
         installFeeBanner()
         installSpecialHeaderAd()
+        installBluetoothPromo()
         installQueueVipBanner()
         installPlaybarTrialLabel()
         installPlaybackPurchasePrompt()
@@ -419,6 +421,66 @@ class VipPromptHooks(
         }
     }
 
+    /**
+     * 蓝牙耳机连接后弹出的促销弹窗（「&lt;设备名&gt;已连接 / 你的设备可以听录音棚同款音质 / ¥9.9 开通会员」）。
+     *
+     * ## 为什么文案搜不到
+     *
+     * 标题是**字符串拼接**出来的，不是资源模板：
+     *
+     * ```java
+     * sb.append(deviceInfo.b());   // 设备名，服务端下发
+     * sb.append("已连接");          // 本地常量
+     * ```
+     *
+     * 副标题和按钮文字则完全在服务端 H5 里。所以整包搜「同款音质」「畅听音质」都是空的，
+     * 只能顺着蓝牙广播往上找。
+     *
+     * ## 触发链
+     *
+     * ```
+     * A2DP CONNECTION_STATE_CHANGED (state=CONNECTED)
+     *   └─ SoundEffectAndIotDialogAggregationMgr#p0(Context, Intent)   广播接收
+     *        └─ #B(BluetoothDevice)    majorDeviceClass==1024 且 iot 总开关开
+     *             └─ #J(String deviceName)     ← 本 hook
+     *                  └─ Rx 扇出到 IAggregationDialog#b(deviceName, scene=3)
+     *                       └─ u22.e#A  ATE 弹窗中台（频控/禁投）
+     *                            └─ qf5.c#show()  加载 H5
+     * ```
+     *
+     * ## 为什么拦 `J` 而不是 `x0#b`
+     *
+     * `x0#b(String, int)` 也是布尔闸门，但它是**接口方法**，同时服务「启动后弹」和
+     * 「IoT 引导条」两种入口（`scene` 参数区分），拦它要额外判 scene，容易漏或误伤。
+     * 更麻烦的是它内部会走 `n(scene)`，那里对 `ie5.k.U()` 有频控时间戳的写入 ——
+     * 提前返回 false 会把这套频控状态打乱。
+     *
+     * `J(String)` 干净得多：
+     * - **只有蓝牙一个入口**，`scene` 在里面硬编码为 3，没有其它调用方（`p0` 是唯一调用点）；
+     * - 返回 void，`return-void` 等于"这次不弹"，链路在 Rx 扇出**之前**就断了，
+     *   请求不发、频控不动、统计不写；
+     * - 不碰 `a#b`（音效激活弹窗 D-2564）、不碰 `zd.k`（耳机认证弹窗 D-2267）、
+     *   也不碰车载场景。
+     *
+     * 代价是 `uc/r` 那条播放页蓝牙引导条同源，也会一起不弹。那是同一个营销入口的
+     * 另一种形态，关掉是符合预期的。
+     */
+    private fun installBluetoothPromo() {
+        val id = "vip.ui.bluetoothPromo"
+        val mgr = resolver.findClass(BT_AGGREGATION_MGR)
+        val method = mgr?.let { exactVoid(it, "J", String::class.java) }
+        if (method == null) {
+            hooks.reportLoss(id, "SoundEffectAndIotDialogAggregationMgr#J not found")
+            return
+        }
+        hooks.install(id, method, requireVoid = true) { chain ->
+            if (seenBluetoothPromo.compareAndSet(false, true)) {
+                log.info("suppressed bluetooth promotion dialog (Mgr#J -> return, device=[${chain.args.getOrNull(0)}])")
+            }
+            null
+        }
+    }
+
     private fun installQueueVipBanner() {
         val id = "vip.ui.queueVipBanner"
         val owner = resolver.findClass("com.kugou.android.app.player.domain.queue.QueueListSlidingLayout")
@@ -596,6 +658,10 @@ class VipPromptHooks(
         private const val QUEUE_VIP_BANNER = 0x7f0aafe3 // QueueListSlidingLayout.e0
         private const val PLAYBAR_TRIAL_LABEL = 0x7f0acb8e
         private const val SEARCH_HOME_CONTENT = 0x7f0a68fa // id/uo_
+
+        /** 蓝牙 A2DP 连接后统一聚合弹窗的管理者。 */
+        private const val BT_AGGREGATION_MGR =
+            "com.kugou.android.app.eq.userattraction.SoundEffectAndIotDialogAggregationMgr"
         private const val FEE_INTERCEPT_ACTIVITY =
             "com.kugou.framework.musicfees.ui.feeintercept.FeeInterceptWebActivity"
         /**

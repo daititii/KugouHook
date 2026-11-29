@@ -319,6 +319,52 @@ suppressed special page header ad (SpecialHeaderAdManager#f -> true)
 
 界面上两条均已消失，歌单列表、封面、播放按钮、歌曲条目全部正常。
 
+## 蓝牙耳机连接后的促销弹窗
+
+用户截图里的弹窗：「已连接 NaN / 你的设备可以听录音棚同款音质 / ¥9.9 开通会员 畅听音质」。
+
+**排查时踩过的坑**：一开始把 `NaN` 当成格式化 bug，去找 `%s 已连接` 的模板，整包搜不到。
+实际上 `NaN` **就是耳机上报的设备名本身**，标题是拼接出来的：
+
+```java
+sb.append(deviceInfo.b());   // 设备名，服务端下发
+sb.append("已连接");          // 本地常量
+```
+
+副标题和按钮文字则完全在服务端 H5 里。所以按文案搜字符串池这条路从一开始就不通。
+
+**触发链**（源码级确认，`kugou-20649-asc` 有完整导出）：
+
+```
+A2DP CONNECTION_STATE_CHANGED (state=CONNECTED)
+  └─ SoundEffectAndIotDialogAggregationMgr#p0(Context, Intent)
+       └─ #B(BluetoothDevice)   majorDeviceClass==1024 且 iot 总开关开
+            └─ #J(String deviceName)     ← 拦这里
+                 └─ Rx 扇出到 IAggregationDialog#b(deviceName, scene=3)
+                      └─ u22.e#A  ATE 弹窗中台（频控/禁投）
+                           └─ qf5.c#show()  加载 H5
+```
+
+拦的是 `J(String)`，返回 void 直接早退。选它而不是 `x0#b(String,int)` 的理由：
+
+- `x0#b` 是接口方法，同时服务「启动后弹」和「IoT 引导条」两种入口，要额外判 scene；
+  且它内部会走 `n(scene)`，那里对 `ie5.k.U()` 有频控时间戳写入，提前返回会打乱状态。
+- `J(String)` 只有蓝牙一个入口，scene 在里面硬编码为 3，`p0` 是唯一调用点；
+  早退发生在 Rx 扇出**之前**，请求不发、频控不动、统计不写。
+
+不碰 `a#b`（音效激活弹窗 D-2564）、不碰 `zd.k`（耳机**认证**弹窗 D-2267）、也不碰车载场景。
+代价是 `uc/r` 那条播放页蓝牙引导条同源，也会一起不弹——同一个营销入口的另一种形态。
+
+**验证结果**（Debug 包，耳机在冷启动时已连接）：
+
+```
+hook installed: vip.ui.bluetoothPromo -> ...SoundEffectAndIotDialogAggregationMgr#J
+hook hit[1]: vip.ui.bluetoothPromo
+suppressed bluetooth promotion dialog (Mgr#J -> return, device=[NaN])
+```
+
+命中的设备名 `NaN` 与截图里的标题完全一致，确认打进的就是那个弹窗的真实场景。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。
