@@ -274,6 +274,51 @@ install summary: hooks installed=32 skipped=0
 APK 路径本身也有诊断价值：重装会重新分配 `/data/app/~~<随机>/` 前缀，
 日志里的路径能区分"升级成功了"和"装的还是旧包"。
 
+## 歌单详情页的两条运营条
+
+歌单详情页（`SpecialDetailFragment`）上原本有两条付费推广，文案都由服务端下发，
+所以按文案搜字符串池找不到，只能按容器 id 定位：
+
+| 位置 | 文案 | 容器 id |
+|---|---|---|
+| 头部横向条 | 畅听全库，写歌也免费 / 前往聆听 | `b9s`(0x7f0a0123)，布局 `layout/eyx` |
+| 歌曲列表上方 | 含 1 首会员歌曲，看广告可免费听 | `tm1`(0x7f0a634d)，文案控件 `tm5` |
+
+定位方式是临时给 `UiProbeHooks` 加一个 `playlistPromo` 探针，
+在 `LayoutInflater#inflate` 返回后检查视图树里有没有这两个 id，命中就打印调用栈。
+一次冷启动就把两条的宿主类都抓了出来：
+
+```
+probe playlistPromo[1] layout=0x7f0d16ed root=...FeeStrengthenBarView
+    at ...SpecialDetailFragment.onViewCreated
+probe playlistPromo[2] layout=0x7f0d1c61 root=android.widget.FrameLayout
+    at ...special.superior.ui.view.head.BannerADView.w
+    at ...SpecialHeaderAdManager.i
+```
+
+**头部横向条**接的是 `SpecialHeaderAdManager#f()`——宿主自带的"今天已关闭过广告"开关。
+`BannerADView#k()` 里 `if (!f()) { 发请求 } else { listener.onFinish() }`，
+返回 `true` 走宿主自己的"不展示"分支：不发请求、不建占位、无统计副作用。
+比事后隐藏 View 干净，因为占位条是先 inflate 再拉素材的，隐藏 View 会留下空白高度。
+
+**会员歌曲提示条**接的是已有的 `vip.ui.feeBanner`。`FeeStrengthenBarDelegate#N(View)`
+里 `this.d = (FeeStrengthenBarView) p5.findViewById(2131387213)`，
+而 `2131387213` = `0x7f0a634d` = `tm1`，和专辑页用的是同一个容器，
+所以歌单页传进来的 `g0` 也会落到同一个 `d` 字段上。原来的 `VIP_SONG_COUNT` 正则只认
+「…，开通会员享全曲」，补上「…，看广告可免费听」这个后缀即可，不用新写 hook。
+
+**验证结果**（Debug 包，冷启动）：
+
+```
+hook installed: vip.ui.feeBanner -> ...FeeStrengthenBarDelegate#n0
+hook installed: vip.ui.specialHeaderAd -> ...SpecialHeaderAdManager#f
+install summary: hooks installed=41 skipped=0
+suppressed fee banner: VIP_SONG_COUNT
+suppressed special page header ad (SpecialHeaderAdManager#f -> true)
+```
+
+界面上两条均已消失，歌单列表、封面、播放按钮、歌曲条目全部正常。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。

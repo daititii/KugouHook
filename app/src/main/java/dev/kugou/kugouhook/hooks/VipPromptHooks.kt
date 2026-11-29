@@ -35,6 +35,7 @@ class VipPromptHooks(
     private val seenCarrierOperationText = AtomicBoolean()
     private val seenCarrierBanner = AtomicBoolean()
     private val seenVipSongCount = AtomicBoolean()
+    private val seenSpecialHeaderAd = AtomicBoolean()
     private val seenQueueBanner = AtomicBoolean()
     private val seenTrialLabel = AtomicBoolean()
     private val feeBanners = Collections.synchronizedMap(WeakHashMap<View, Unit>())
@@ -53,6 +54,7 @@ class VipPromptHooks(
         installMineCoinEnter()
         installCarrierBubble()
         installFeeBanner()
+        installSpecialHeaderAd()
         installQueueVipBanner()
         installPlaybarTrialLabel()
         installPlaybackPurchasePrompt()
@@ -372,6 +374,51 @@ class VipPromptHooks(
         }
     }
 
+    /**
+     * 歌单/专辑详情页头部的横向推广位（「畅听全库，写歌也免费 / 前往聆听」）。
+     *
+     * ## 为什么拦 `f()` 而不是隐藏 View
+     *
+     * 这个位的美术是一条**服务端下发的广告**（`SpecialHeaderAdEntity`），走
+     * `SpecialHeaderAdManager#g()` 发请求、`BannerADView#k()` 触发。它会先 inflate 出一个
+     * 占位条、再去拉素材，隐藏 View 只能让占位条空着，布局里那块高度还在。
+     *
+     * `SpecialHeaderAdManager#f()` 是宿主**自己的**开关：
+     *
+     * ```java
+     * public final boolean f() {
+     *     return j6.i.a.b("key_special_ad_close", 1);   // 用户手动关过广告
+     * }
+     * ```
+     *
+     * `BannerADView#k()` 里：
+     *
+     * ```java
+     * if (!manager.f()) { manager.g(position, pageId, listener); }  // 发请求
+     * else { listener.onFinish(); }                                 // 直接结束，什么都不显示
+     * ```
+     *
+     * 也就是说返回 true 走的是"今天已经关过广告，不再展示"这条**宿主本来就有的**分支，
+     * 请求不发、占位不建、也没有任何统计副作用 —— 比事后隐藏干净得多。
+     *
+     * 只影响 `position` 为 `songlist` / `album` 的头部广告位，不碰其它广告。
+     */
+    private fun installSpecialHeaderAd() {
+        val id = "vip.ui.specialHeaderAd"
+        val manager = resolver.findClass("com.kugou.android.netmusic.bills.special.superior.manager.SpecialHeaderAdManager")
+        val method = manager?.let { exactMethod(it, Boolean::class.javaPrimitiveType!!, "f") }
+        if (method == null) {
+            hooks.reportLoss(id, "SpecialHeaderAdManager#f not found")
+            return
+        }
+        hooks.install(id, method) { _ ->
+            if (seenSpecialHeaderAd.compareAndSet(false, true)) {
+                log.info("suppressed special page header ad (SpecialHeaderAdManager#f -> true)")
+            }
+            true
+        }
+    }
+
     private fun installQueueVipBanner() {
         val id = "vip.ui.queueVipBanner"
         val owner = resolver.findClass("com.kugou.android.app.player.domain.queue.QueueListSlidingLayout")
@@ -551,7 +598,20 @@ class VipPromptHooks(
         private const val SEARCH_HOME_CONTENT = 0x7f0a68fa // id/uo_
         private const val FEE_INTERCEPT_ACTIVITY =
             "com.kugou.framework.musicfees.ui.feeintercept.FeeInterceptWebActivity"
-        private val VIP_SONG_COUNT = Regex("含\\s*\\d+\\s*首\\s*(?:VIP|会员)歌曲[，,]\\s*开通?会员享(?:全曲|完整版)", RegexOption.IGNORE_CASE)
+        /**
+         * 歌单页 `tm1` 横幅上的盘点文案。
+         *
+         * 同一个位置下发两种后缀，措辞随运营调整：
+         * - `含 1 首会员歌曲，开通会员享全曲`   —— 直接推销会员
+         * - `含 1 首会员歌曲，看广告可免费听`   —— 引导看激励视频（免费听歌模式的入口）
+         *
+         * 两者都是"这首歌要付费"的提示，都不是歌单本身的内容，所以都挡掉。
+         * 只匹配 `含N首…歌曲，` 这个固定前缀 + 两种已知后缀，避免误伤正常文案。
+         */
+        private val VIP_SONG_COUNT = Regex(
+            "含\\s*\\d+\\s*首\\s*(?:VIP|会员)歌曲[，,]\\s*(?:开通?会员享(?:全曲|完整版)|看广告可免费听)",
+            RegexOption.IGNORE_CASE
+        )
         private const val HOME_VIP_BADGE = 0x7f0a5b87 // id/s69
         private const val MINE_VIP_BADGE = 0x7f0a5451 // id/qtc
         private const val MINE_VIP_CONTAINER = 0x7f0a5452 // id/qtd

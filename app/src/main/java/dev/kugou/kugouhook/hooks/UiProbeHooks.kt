@@ -48,6 +48,7 @@ class UiProbeHooks(
     private val dialogInitHits = AtomicInteger()
     private val dialogFragmentHits = AtomicInteger()
     private val adCardHits = AtomicInteger()
+    private val playlistPromoHits = AtomicInteger()
 
     fun install() {
         if (!flags.enabled(FLAG_KEY)) {
@@ -100,6 +101,18 @@ class UiProbeHooks(
                     if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
                         log.info(
                             "probe adCard[$n] layout=0x${layout?.toString(16)} root=${root?.javaClass?.name}\n" +
+                                stackOf()
+                        )
+                    }
+                }
+                // 歌单页的两条运营条（`b9s` 是「畅听全库」容器，`tm1` 是「含N首会员歌曲」容器）。
+                // 同样只观测不拦截：它们的宿主类还没确认，先让宿主自己报出来。
+                val promo = root != null && PLAYLIST_PROMO_MARKERS.any { root.findViewById<View>(it) != null }
+                if (promo) {
+                    val n = playlistPromoHits.incrementAndGet()
+                    if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
+                        log.info(
+                            "probe playlistPromo[$n] layout=0x${layout?.toString(16)} root=${root?.javaClass?.name}\n" +
                                 stackOf()
                         )
                     }
@@ -309,6 +322,21 @@ class UiProbeHooks(
             0x7f0acb5a, // giw0 标题栏
             0x7f0acb5b, // giw1 图片区
             0x7f0acb60, // giz0 关闭按钮
+        )
+
+        /**
+         * 歌单详情页两条运营条的容器 id。
+         *
+         * - `b9s`(0x7f0a0123) —— 头部「畅听全库，写歌也免费 / 前往聆听」整条横向推广位，
+         *   布局是 `layout/eyx`(0x7f0d1c61)，只出现在 `classes13.dex`。
+         * - `tm1`(0x7f0a634d) —— 歌曲列表上方「含N首会员歌曲…」的付费提示条，
+         *   文案控件是 `tm5`。`tm1` 同时是 [VipPromptHooks] 里 `FEE_BANNER` 认同的 id。
+         *
+         * 两者的文案都由服务端下发，所以只能按容器 id 抓创建点。
+         */
+        val PLAYLIST_PROMO_MARKERS = intArrayOf(
+            0x7f0a0123, // b9s 歌单头部推广条
+            0x7f0a634d, // tm1 会员歌曲提示条
         )
     }
 }
