@@ -43,24 +43,8 @@ class HookManager(
     /** 目标解析不到而跳过的 id —— 宿主升级后是否"破了"就看这个列表。 */
     private val skipped = mutableListOf<String>()
 
-    /** 其中属于可预期缺失的（例如某个类只存在于特定页面/版本），不计入 lost。 */
-    private val knownMissing = mutableListOf<String>()
-
     private val teardowns = mutableListOf<Pair<String, () -> Unit>>()
     private val hitCounts = ConcurrentHashMap<String, Int>()
-
-    val installedHandles: List<HookHandle>
-        get() = synchronized(lock) { registrations.values.map { it.handle } }
-
-    fun installedIdList(): List<String> = synchronized(lock) { installedIds.toList() }
-
-    fun hitCountOf(id: String): Int = hitCounts[id] ?: 0
-
-    fun auditEnabled(): Boolean = auditHits
-
-    /** 真正的丢失：跳过了，且不属于可预期缺失。 */
-    val unexpectedSkips: List<String>
-        get() = synchronized(lock) { skipped.filterNot { it in knownMissing } }
 
     /** 注册一个在热重载/卸载时执行的资源清理回调（如停止守护线程）。 */
     fun onTeardown(name: String, action: () -> Unit) {
@@ -73,29 +57,19 @@ class HookManager(
      * 安装结果一行摘要。宿主升级后靠它定位退化点，不必重跑静态审计。
      */
     fun summary(): String = synchronized(lock) {
-        val lost = skipped.filterNot { it in knownMissing }
-        val expected = skipped.filter { it in knownMissing }
         buildString {
             append("hooks installed=${installedIds.size} skipped=${skipped.size}")
-            if (lost.isNotEmpty()) append(" lost=[${lost.joinToString(", ")}]")
-            if (expected.isNotEmpty()) append(" known-missing=[${expected.joinToString(", ")}]")
+            if (skipped.isNotEmpty()) append(" lost=[${skipped.joinToString(", ")}]")
         }
     }
 
     fun reportLoss(id: String, reason: String): HookHandle? = noteSkip(id, reason)
 
-    private fun noteSkip(id: String, reason: String, knownMissing: Boolean = false): HookHandle? {
+    private fun noteSkip(id: String, reason: String): HookHandle? {
         synchronized(lock) {
             skipped += id
-            if (knownMissing) {
-                this.knownMissing += id
-            }
         }
-        if (knownMissing) {
-            log.info("hook $id n/a on this host: $reason")
-        } else {
-            log.warn("skip hook $id: $reason")
-        }
+        log.warn("skip hook $id: $reason")
         return null
     }
 
@@ -137,21 +111,6 @@ class HookManager(
         return installInternal(id, method, deoptimize) { chain ->
             if (shouldBlock(chain.args)) false else chain.proceed()
         }
-    }
-
-    /** 恒定返回 boolean 的替换。 */
-    fun replaceBoolean(
-        id: String,
-        method: Method?,
-        value: Boolean,
-        deoptimize: Boolean = false,
-        knownMissingOnMiss: Boolean = false
-    ): HookHandle? {
-        if (method == null) return noteSkip(id, "method not found", knownMissingOnMiss)
-        if (method.returnType != java.lang.Boolean.TYPE) {
-            return noteSkip(id, "not a boolean primitive method (${method.returnType.simpleName})")
-        }
-        return installInternal(id, method, deoptimize) { value }
     }
 
     private fun auditHit(id: String) {
@@ -248,7 +207,6 @@ class HookManager(
             releasedSites.forEach { registrations.remove(it) }
             installedIds.clear()
             skipped.clear()
-            knownMissing.clear()
         }
         hitCounts.clear()
     }

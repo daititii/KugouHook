@@ -84,7 +84,7 @@ app/src/main/java/dev/kugou/kugouhook/
 | 逐条 `try/catch` + 线程安全锁 | 一条 hook 抛异常不会中断后面的安装，跨线程写入会计账目不竞态 |
 | `HookSite` 所有权 + `Activation` 失活保护 | 防止同一站点重复安装；`unhookAll()` 先置 `active=false` 再调框架退钩，即使框架退钩失败也不触发旧回调 |
 | `onTeardown` 资源清理注册表 | 随 `unhookAll()` 逆序关闭守护线程（`AutoClaimFeature`）与共享视图缓存 |
-| `skipped` / `knownMissing` 分列 | 可预期的缺失（某类只存在于特定页面）不混进 `lost`，否则每次都是噪音，真出问题反而看不见 |
+| `skipped` 记账 | 目标解析不到或安装抛异常的站点逐条记下，由 `summary()` 汇总成 `lost=[...]` |
 | `summary()` 一行摘要 | 宿主升级后不用重新静态审计整个目标集，看这一行就知道退化在哪 |
 | `auditHit()` | 证明 hook 真的在链路上被调用了 |
 | `requireVoid` 守卫 | no-op 型 hook 靠"不 proceed"实现拦截；若目标非 void，框架会把 null 当返回值塞回宿主，表现为 NPE / ClassCastException |
@@ -96,7 +96,7 @@ app/src/main/java/dev/kugou/kugouhook/
 
 ## ClassResolver：并发安全的纯反射查找
 
-`findClass` / `findMethod` / `findField` / `findDeclaredField` / `findExactMethod` / `findNoArgBooleanMethods`，使用 `ConcurrentHashMap` + `Missing` 哨兵做正负双缓存。
+`findClass` / `findMethod` / `findField` / `findDeclaredField` / `findExactMethod`，使用 `ConcurrentHashMap` + `Missing` 哨兵做正负双缓存。
 
 ## 目标契约与版本号单一数据源
 
@@ -490,7 +490,7 @@ GDT 侧先不做。
 
 | 项 | FanqieHook | 本项目 | 原因 |
 |---|---|---|---|
-| 目标数量 | 69 条 hook | 22 条规则 | 酷狗已确认的 L1 汇聚点就这些，先做对再做多 |
+| 目标数量 | 69 条 hook | 38 条规则（冷启动实测 `install summary: hooks installed=38`） | 酷狗已确认的 L1 汇聚点就这些，先做对再做多 |
 | DexKit | 依赖 | 不依赖 | 类名来自实机 dump，不需要运行时扫 dex |
 | 覆盖策略 | 被动广告位统一返回"无广告" | 逐条找 L1 汇聚点 | 酷狗各广告位数据源确实不同，没有统一闸门 |
 | 版本门禁 | 建议性 | 建议性 | 相同，理由见上 |

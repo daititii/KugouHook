@@ -143,14 +143,6 @@ class ClassResolver(
         return (prev ?: resolved) as? Field
     }
 
-    /** 找某个类的所有无参 boolean 方法。 */
-    fun findNoArgBooleanMethods(className: String): List<Method> {
-        val c = findClass(className) ?: return emptyList()
-        return c.declaredMethods.filter {
-            it.parameterTypes.isEmpty() && it.returnType == java.lang.Boolean.TYPE
-        }.onEach { it.isAccessible = true }
-    }
-
     private fun resolveType(name: String): Class<*> {
         return when (name) {
             "boolean" -> java.lang.Boolean.TYPE
