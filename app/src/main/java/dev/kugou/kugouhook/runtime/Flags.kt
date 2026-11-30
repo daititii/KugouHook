@@ -3,25 +3,38 @@ package dev.kugou.kugouhook.runtime
 import java.io.File
 
 /**
- * 运行期开关：`<hostDataDir>/cache/kugouhook.flags`，`key=0|1`，`#` 开头为注释。
+ * 运行期开关：`<hostDataDir>/cache/kugouhook.flags`，`key=value`，`#` 开头为注释。
  *
  * 文件不存在时全部走 [defaults]，模块行为与没有这个机制时完全一致。
  * 宿主 cache 目录可能因为清数据、换设备而消失，因此 `defaults` 是唯一真相，文件只做覆盖。
+ *
+ * 值按**原始字符串**保存，布尔解释推迟到 [enabled]：`hooks.off=a,b,c` 这类列表开关
+ * 也要走同一个文件，不能因为"不是 0/1"就被丢掉。
  */
 class Flags(hostDataDir: String?) {
 
     private val file: File? = hostDataDir?.let { File("$it/cache/$FLAG_FILE") }
 
     @Volatile
-    private var values: Map<String, Boolean> = emptyMap()
+    private var values: Map<String, String> = emptyMap()
 
     @Volatile
     private var loaded = false
 
-    fun enabled(key: String): Boolean {
-        if (!loaded) reload()
-        return values[key] ?: defaults[key] ?: false
+    fun enabled(key: String): Boolean = when (val v = raw(key)) {
+        null -> defaults[key] ?: false
+        else -> v == "1" || v.equals("true", true)
     }
+
+    /** 原始字符串值；文件没有这个键时返回 null。 */
+    fun raw(key: String): String? {
+        if (!loaded) reload()
+        return values[key]
+    }
+
+    /** `a,b,c` 形式的列表值，拆成去空白、去空项后的集合。 */
+    fun list(key: String): Set<String> =
+        raw(key).orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     @Synchronized
     fun reload() {
@@ -38,7 +51,7 @@ class Flags(hostDataDir: String?) {
                 .mapNotNull { line ->
                     val k = line.substringBefore('=').trim()
                     val v = line.substringAfter('=').trim()
-                    if (k.isEmpty()) null else k to (v == "1" || v.equals("true", true))
+                    if (k.isEmpty()) null else k to v
                 }
                 .toMap()
         }.getOrElse { emptyMap() }
@@ -54,7 +67,7 @@ class Flags(hostDataDir: String?) {
             append("]")
             if (values.isNotEmpty()) {
                 append(" file=[")
-                append(values.entries.joinToString(", ") { "${it.key}=${if (it.value) 1 else 0}" })
+                append(values.entries.joinToString(", ") { "${it.key}=${it.value}" })
                 append("]")
             }
         }
@@ -66,6 +79,9 @@ class Flags(hostDataDir: String?) {
         const val UI_PROBE = "ui.probe"
         const val REWARD_PROBE = "reward.probe"
         const val REWARD_AUTO_CLAIM = "reward.autoClaim"
+
+        /** 逗号分隔的 hook id 黑名单，用于真机上逐条关掉某几个 hook 做二分排查。 */
+        const val HOOKS_OFF = "hooks.off"
 
         private val defaults = mapOf(
             UI_PROBE to false,

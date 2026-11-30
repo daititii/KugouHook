@@ -92,7 +92,7 @@ class KugouModule : XposedModule() {
         val flags = Flags(param.applicationInfo.dataDir)
         log.info("flags: ${flags.describe()}")
 
-        val hm = HookManager(this, log, auditHits = audit)
+        val hm = HookManager(this, log, auditHits = audit, disabledIds = flags.list(Flags.HOOKS_OFF))
         hookManager = hm
 
         val context = FeatureContext(

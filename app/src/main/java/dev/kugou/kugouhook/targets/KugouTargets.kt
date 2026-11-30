@@ -135,6 +135,16 @@ object KugouTargets {
         /** 下拉到底、回弹进入金币中心的回调。 */
         const val MINE_COIN_ENTER = "com.kugou.android.app.tabting.x.mine.i\$e"
         const val MINE_COIN_ENTER_METHOD = "run"
+
+        /**
+         * 「我的」页顶栏装扮图标的运营素材位。
+         *
+         * 链路：`DressExpireManager#p()` 拉运营图 → `E(url,pic)` 存进 `DressExpirePrefs`
+         * → `yn0.o.z()` 读 `t()` 拿 URL → `Glide.load(url)` 写进 `id/crc1`。
+         * KPL 奖杯那类素材就是这么盖掉原生装扮中心图标的。
+         */
+        const val DRESS_EXPIRE_MANAGER = "com.kugou.framework.musicfees.dress.j"
+        const val DRESS_OP_IMAGE_GETTER = "t"
     }
 
     object PlayerPromo {
@@ -172,6 +182,82 @@ object KugouTargets {
         const val PLAYBAR_TRIAL_METHOD = "v"
         const val PLAYBAR_TRIAL_FIELD = "j"
         const val PLAYBAR_TRIAL_LABEL_ID = 0x7f0acb8e
+
+        /**
+         * 播放页右侧悬浮挂件（`vip.ui.playerPendant`）。
+         *
+         * `PlayerPendantWidgetX` 是**外壳**，不能整体隐藏——实测那样会把播放页封面的
+         * 容器一起设成 GONE，封面褪成默认蓝色底图。
+         *
+         * 推广分两处：
+         * - 外壳自己的 `H`/`I` 倒计时文案与 `J` 线性布局，`l(int)` 的展开动画写成
+         *   「{time}后看广告 奖励{reward}分钟」；`x` 是右下角那个关闭按钮。
+         *   这些在 `S(View)` 绑定后就存在，绑定完成即可压掉。
+         * - 内层 `PlayerFreeModeContentViewX`（[PLAYER_PENDANT_INNER]）——那圈蓝球、
+         *   「免费听 剩余时长」、剩余一半时的「试听」。它**在 `S` 之后才被 new 出来**，
+         *   所以只能拦它自己的 `setVisibility`。
+         *
+         * `x0()` 给外壳装 `OnTouchListener`（挂件可拖动），绑定后清掉，
+         * 并拦 `onInterceptTouchEvent` 兜底，避免"看不见但能点"。
+         *
+         * 全部只动渲染层，`RewardAdFreeListenTimeManager` 的计时与额度不受影响。
+         */
+        const val PLAYER_PENDANT = "com.kugou.android.app.player.ads.PlayerPendantWidgetX"
+        const val PLAYER_PENDANT_BIND_METHOD = "S"
+        const val PLAYER_PENDANT_TOUCH_METHOD = "x0"
+
+        /**
+         * 外壳内的推广 View 字段名：
+         * - `H`/`I` 倒计时文案、`J` 展开后的线性布局
+         * - `x` 右下角那个「×」关闭按钮（`id/ds_0`），`w0()` 里给它挂的点击
+         */
+        val PLAYER_PENDANT_PROMO_FIELDS = listOf("H", "I", "J", "x")
+
+        /** 内层免费听页；它的 `setVisibility(int)` 是唯一能让球出现的闸门。 */
+        const val PLAYER_PENDANT_INNER = "com.kugou.android.app.player.view.PlayerFreeModeContentViewX"
+
+        /**
+         * 播放页「更多」菜单顶部那条「免费听歌权益剩余时长 / 赚更多时间」。
+         *
+         * 实测链路：`PlayerFragment.sX` → `PlayerMenuHandler.e4`
+         * → `PlayerScrollMenu#setSongVIPInfo` → `a1(KGMusicWrapper, boolean)`，
+         * 在 `a1` 里把 `he5.i#f()`（`FeePromptTextInfo.promptText`）写进字段 `I`
+         * 并 `setVisibility(0)`。
+         *
+         * 这条提示只应出现在菜单里，隐藏 `I` 不影响菜单其它项。
+         */
+        const val PLAYER_SCROLL_MENU = "com.kugou.android.app.player.domain.menu.PlayerScrollMenu"
+        const val PLAYER_SCROLL_MENU_VIP_INFO = "a1"
+
+        /**
+         * 菜单顶部那条提示的组成部分，`a1` 里依次写：
+         * - `T` 左侧蓝色小图标（`id/d400`）
+         * - `I` 文案（`id/hbd0`，写 `he5.i#f()` = promptText）
+         * - `Q` 「赚更多时间」按钮（`id/cyi`，写 `he5.i#a()` = btnText）
+         *
+         * **不要动 `P`（`id/cbq0`）**：名字像是"提示行容器"，但它同时包住
+         * 封面/歌名/艺人那一整块头部，藏了它菜单顶部会整片空掉。
+         * 只压这三个叶子控件，头部其它内容照常渲染。
+         */
+        val PLAYER_SCROLL_MENU_PROMPT_FIELDS = listOf("T", "I", "Q")
+        const val KG_MUSIC_WRAPPER = "com.kugou.framework.service.entity.KGMusicWrapper"
+
+        /**
+         * 迷你播放栏上方那条引导条（`vip.ui.listenPromptBar`）。
+         *
+         * 它有多种形态，但**每一种都是付费引导**，没有中性信息：
+         * - `免费听歌权益剩余时长475:40` + `赚更多时间`（看广告引流）
+         * - `会员专属歌曲30秒试听中，开通畅享完整版` + `开通会员`（会员推销）
+         *
+         * 只堵文本入口 `Z0(ne5.d)` 不够——实测宿主会从别的路径把文案写回来。
+         * 因此改为在 `m0(View)` 绑定完成后钉死根容器 `c`（`id/ubt`），
+         * 并在 `w1()`（唯一显示入口）之后再次强制隐藏。
+         */
+        const val LISTEN_PROMPT_DELEGATE =
+            "com.kugou.android.app.player.musicpkg.ListenPromptBarDelegate"
+        const val LISTEN_PROMPT_BIND_METHOD = "m0"
+        const val LISTEN_PROMPT_SHOW_METHOD = "w1"
+        const val LISTEN_PROMPT_ROOT_FIELD = "c"
 
         const val FEE_FRONT_UTILS =
             "com.kugou.framework.musicfees.feefront.FeeFrontInterceptDialogUtils"

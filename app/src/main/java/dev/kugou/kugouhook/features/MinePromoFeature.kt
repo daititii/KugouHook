@@ -31,6 +31,7 @@ class MinePromoFeature(
     private val seenMineCoinCard = AtomicBoolean()
     private val seenCoinPull = AtomicBoolean()
     private val seenMineCoinEnter = AtomicBoolean()
+    private val seenDressBanner = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
         guard.ensureInstalled(ctx)
@@ -39,6 +40,40 @@ class MinePromoFeature(
         installMineCards(ctx)
         installMineCoinPull(ctx)
         installMineCoinEnter(ctx)
+        installDressBanner(ctx)
+    }
+
+    /**
+     * 「我的」页顶栏装扮图标的运营素材（`vip.ui.dressBanner`）。
+     *
+     * 这条和其它规则的形态不同：素材不是立刻画上去的，而是
+     * `DressExpireManager#p()` 拉到 URL 后存进 `DressExpirePrefs`，
+     * 下次 `yn0.o.z()` 读 `t()` 时再用 Glide 盖到原生图标上。
+     *
+     * 只在"写入那一刻"拦截 `p()` 不够 —— 已经缓存下来的 URL 会继续生效。
+     * 所以拦**读取端** `t()`：返回空串后 `z()` 走 `else` 分支调用 `u()`，
+     * 由宿主自己恢复默认图标（`restoreDefaultImage`），不伪造任何状态。
+     */
+    private fun installDressBanner(ctx: FeatureContext) {
+        val hookId = "vip.ui.dressBanner"
+        val manager = ctx.resolver.findClass(KugouTargets.MinePromo.DRESS_EXPIRE_MANAGER)
+        val getter = manager?.let {
+            ctx.resolver.findExactMethod(
+                it,
+                String::class.java,
+                KugouTargets.MinePromo.DRESS_OP_IMAGE_GETTER
+            )
+        }
+        if (getter == null) {
+            ctx.hooks.reportLoss(hookId, "DressExpireManager#t() not found")
+            return
+        }
+        ctx.hooks.install(hookId, getter) {
+            if (seenDressBanner.compareAndSet(false, true)) {
+                ctx.log.info("suppressed mine dress banner artwork (DressExpireManager#t -> empty)")
+            }
+            ""
+        }
     }
 
     private fun installMineBadge(ctx: FeatureContext) {

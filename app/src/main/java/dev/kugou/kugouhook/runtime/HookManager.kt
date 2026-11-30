@@ -21,7 +21,15 @@ import java.util.concurrent.ConcurrentHashMap
 class HookManager(
     private val module: XposedModule,
     private val log: ModuleLog,
-    private val auditHits: Boolean = false
+    private val auditHits: Boolean = false,
+    /**
+     * 运行期 hook 黑名单（`hooks.off=a,b`）：命中则不安装，计入 [suppressed]。
+     *
+     * 存在的意义是**在真机上逐条二分**：出问题时不必改代码重打包，
+     * 只要往 flags 里加一个 id 就能验证"这条 hook 是不是元凶"。
+     * 正常使用时该集合为空，行为与没有这个机制时完全一致。
+     */
+    private val disabledIds: Set<String> = emptySet()
 ) {
 
     private data class HookSite(val id: String, val member: Executable)
@@ -43,6 +51,9 @@ class HookManager(
     /** 目标解析不到而跳过的 id —— 宿主升级后是否"破了"就看这个列表。 */
     private val skipped = mutableListOf<String>()
 
+    /** 被 `hooks.off` 主动关掉的 id，和 [skipped] 分开记账，避免掩盖真正的退化。 */
+    private val suppressed = mutableListOf<String>()
+
     private val teardowns = mutableListOf<Pair<String, () -> Unit>>()
     private val hitCounts = ConcurrentHashMap<String, Int>()
 
@@ -60,10 +71,30 @@ class HookManager(
         buildString {
             append("hooks installed=${installedIds.size} skipped=${skipped.size}")
             if (skipped.isNotEmpty()) append(" lost=[${skipped.joinToString(", ")}]")
+            if (suppressed.isNotEmpty()) append(" off=[${suppressed.joinToString(", ")}]")
         }
     }
 
     fun reportLoss(id: String, reason: String): HookHandle? = noteSkip(id, reason)
+
+    /**
+     * `hooks.off` 命中判定。命中时记账并返回 true，调用方直接不安装。
+     *
+     * 记账与真正的 `skipped` 分开：`hooks.off` 是**我主动关的**，不是宿主升级导致的退化，
+     * 混在一起会让 `install summary` 失去"宿主是否破了"的诊断价值。
+     */
+    private fun isDisabled(id: String): Boolean {
+        if (DISABLE_ALL in disabledIds) {
+            synchronized(lock) { if ("*" !in suppressed) suppressed += "*" }
+            return true
+        }
+        if (id !in disabledIds) return false
+        synchronized(lock) {
+            if (id !in suppressed) suppressed += id
+        }
+        log.warn("hook disabled by flags: $id")
+        return true
+    }
 
     private fun noteSkip(id: String, reason: String): HookHandle? {
         synchronized(lock) {
@@ -87,6 +118,7 @@ class HookManager(
         requireVoid: Boolean = false,
         body: (Chain) -> Any?
     ): HookHandle? {
+        if (isDisabled(id)) return null
         if (method == null) return noteSkip(id, "method not found")
         if (requireVoid && method is Method && method.returnType != java.lang.Void.TYPE) {
             return reportLoss(id, "not a void method: ${method.returnType.name}")
@@ -104,6 +136,7 @@ class HookManager(
         deoptimize: Boolean = false,
         shouldBlock: (args: List<Any?>) -> Boolean
     ): HookHandle? {
+        if (isDisabled(id)) return null
         if (method == null) return noteSkip(id, "method not found")
         if (method.returnType != java.lang.Boolean.TYPE) {
             return noteSkip(id, "not a boolean primitive method")
@@ -207,11 +240,15 @@ class HookManager(
             releasedSites.forEach { registrations.remove(it) }
             installedIds.clear()
             skipped.clear()
+            suppressed.clear()
         }
         hitCounts.clear()
     }
 
     companion object {
+        /** `hooks.off=*`：一次关掉全部 hook，等效于"模块没装"，用于做对照实验。 */
+        private const val DISABLE_ALL = "*"
+
         private const val AUDIT_MAX_LOGS = 3
         private const val AUDIT_EVERY = 200
     }

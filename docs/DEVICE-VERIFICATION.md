@@ -523,6 +523,135 @@ UI 倒计时 `RewardAdFreeListenTimeManager#g()` 可以改，但改了只影响�
 让 `ye5.f.b()` 恒真才是真能放行，但那会替换授权判定本身、并跳过限流上报，故不做。
 分析过程见 [ARCHITECTURE.md](ARCHITECTURE.md) 的「倒计时不能卡」一节。
 
+## 0.1.5 四条新规则（2026-11-30）
+
+设备与宿主同前（小米 23117RK66C / Android 16 / 酷狗 20.6.4 versionCode 20649）。
+这一轮四条规则都是**先复现、再定位、再验证**，定位手段是运行期探针打宿主调用栈，
+不是靠猜类名。
+
+### 「我的」页顶栏装扮位的运营素材（`vip.ui.dressBanner`）
+
+复现：顶栏第二个图标位原生是「装扮中心」（`id/crc1`，点击进入 H5），
+某天被一张**KPL 奖杯**图顶替。
+
+定位：探针 hook `ImageView#setImageResource` / `setImageDrawable`，按 `id/crc1`
+过滤，打印到 `WebpDrawable` 的回调栈——但那条是 Glide 异步完成栈，看不到发起方。
+改从代码侧追：`yn0.o`（`MineDressExpireDelegate`）的 `l(View,int)` 里
+`this.c = findViewById(2131403520)` 正是 `crc1`，`z()` 里
+`Glide.C(ctx).load(url)`，`url` 来自 `musicfees.dress.j#t()`（`DressExpirePrefs` 里
+存的服务端下发地址）。
+
+做法：拦读取端 `t()` 返回空串。`z()` 因此走 `u()` → `restoreDefaultImage()`，
+由宿主自己恢复原生图标。
+
+验证：冷启动进「我的」页，KPL 图不再出现，原生图标正常；点击仍能进装扮中心。
+日志 `suppressed mine dress banner artwork (DressExpireManager#t -> empty)`。
+
+### 迷你播放栏上方的免费听引导条（`vip.ui.listenPromptBar`）
+
+复现：mini player 上方一条「免费听歌权益剩余时长 470:55 / 赚更多时间」。
+
+定位：探针 hook `TextView#setText` 按控件 ID 过滤（`ubq` 文案 / `ubo` 按钮），
+拿到栈：`PlayingBar#h2` → `PlayerListenPanel#setPromptText`
+→ `ListenPromptBarDelegate#Z0(ne5.d)` → `O0` 里写 `setText`。
+
+第一版只拦 `Z0`，结果用户反馈「文案变了」——界面换成了
+「会员专属歌曲30秒试听中，开通畅享完整版 / 开通会员」。这条 bar 是复用的，
+两种形态都是付费引导。
+
+做法：不碰文案，改在 `m0(View)`（绑定）与 `w1()`（唯一显示入口）之后把
+**根容器** `c`（`id/ubt`）压成 GONE。
+
+验证：UI dump 里 `ubt` / `ubq` / `ubo` 全部消失，只剩外层空壳 `ubl`；
+界面确认整条不再出现。日志 `suppressed listen prompt bar (root id=0x7f0a672c -> GONE)`。
+
+### 播放页右侧的免费听悬浮挂件（`vip.ui.playerPendant`）
+
+复现：播放页右侧一个蓝色圆形挂件，显示「免费听 / 剩余时长」，可拖动、有 × 可关。
+
+定位：`aidj.s0` / `k3` 都是 AI 伴听那条线，不是它。最终从类名反查命中
+`PlayerFreeModeContentViewX`——它的 `S(View)` 把外层容器 contentDescription
+写成「免费听 + 剩余分钟 + 分钟」，与界面完全对上；外层宿主是
+`PlayerPendantWidgetX`。
+
+这一条**迭代了三次才成**，每次都记下来避免以后再踩：
+
+1. 隐藏整个 `PlayerPendantWidgetX`（拦 `setVisibility`）→ 球没了，但**播放页封面
+   跟着消失**，褪成默认的蓝色 KUGOU MUSIC 底图。外壳同时是封面容器，不能整体藏。
+2. 只在外壳 `S(View)` 里隐藏内层字段 → 球**完整出现**。因为内层 View 在 `S` 之后
+   才由 `i(boolean)` new 出来，那时字段还是 null。
+3. 改为对内层 `PlayerFreeModeContentViewX#setVisibility(int)` 下钩 → 球消失、封面在，
+   但**剩一个 × 和可拖动**。× 是外壳字段 `x`（`id/ds_0`），拖动是 `x0()` 装的
+   `OnTouchListener`。
+
+最终四条 hook：
+
+| hook | 作用 |
+|---|---|
+| `PlayerPendantWidgetX#S(View)` | 隐藏外壳内的 `H`/`I` 倒计时文案、`J` 展开布局、`x` 关闭按钮 |
+| `PlayerFreeModeContentViewX#setVisibility` | 内层蓝球的唯一显示闸门，压成 GONE（`ThreadLocal` 防重入） |
+| `PlayerPendantWidgetX#x0()` | 之后清掉 `OnTouchListener` / `OnClickListener`，`isClickable=false` |
+| `PlayerPendantWidgetX#onInterceptTouchEvent` | 兜底，直接返回 false |
+
+验证：球、×、拖动、点击全部消失，封面与其余播放控件正常。
+日志 `hidden free-mode pendant view (setVisibility -> GONE)`。
+
+另一个错误也记一下：第一版尝试"不调 `chain.proceed()`"来阻止显示，结果 View 停留在
+默认的 `VISIBLE`，球反而完整出现了。要改可见性必须**让原方法执行完再覆盖**。
+
+### 播放页「更多」菜单顶部的提示条（`vip.ui.menuListenPrompt`）
+
+复现：点开播放页右下「更多」，菜单顶部一条「免费听歌权益剩余时长 444:22 / 赚更多时间」。
+
+定位：`oo2/c` 只服务搜索页，与这里无关。改用文案前缀过滤的探针拿到栈：
+`PlayerFragment#sX` → `PlayerMenuHandler#e4` → `PlayerScrollMenu#setSongVIPInfo`
+→ `a1(KGMusicWrapper, boolean)`，其中 `this.I.setText(v11.f())`
+（`he5.i#f()` = `FeePromptTextInfo.promptText`）。
+
+这一条同样迭代三次：
+
+| 版本 | 隐藏字段 | 结果 |
+|---|---|---|
+| v1 | `I` | 文字消失，右侧「赚更多时间」按钮还在 |
+| v2 | `P,I,Q` | 整条消失，但**菜单顶部的封面 / 歌名 / 艺人整块也没了** |
+| v3 | `T,I,Q` | 图标、文字、按钮都消失，头部完整保留 |
+
+`P`（`id/cbq0`）名字像是"提示行容器"，实际同时包住封面那块头部，不能动。
+提示行真正的三个叶子控件是 `T`（`id/d400` 左侧蓝图标）、`I`（`id/hbd0` 文案）、
+`Q`（`id/cyi` 按钮）。
+
+验证：菜单顶部歌曲信息完整，提示条三件套全部不出现。
+日志 `hidden player menu listen prompt (T,I,Q -> GONE)`。
+
+### 这一轮的 install summary
+
+```
+hook installed: vip.ui.dressBanner -> com.kugou.framework.musicfees.dress.j#t
+hook installed: vip.ui.listenPromptBar.bind -> ...ListenPromptBarDelegate#m0
+hook installed: vip.ui.listenPromptBar.show -> ...ListenPromptBarDelegate#w1
+hook installed: vip.ui.playerPendant -> ...PlayerPendantWidgetX#S
+hook installed: vip.ui.playerPendant.touch -> ...PlayerPendantWidgetX#x0
+hook installed: vip.ui.playerPendant.intercept -> ...PlayerPendantWidgetX#onInterceptTouchEvent
+hook installed: vip.ui.freeModePendant -> ...PlayerFreeModeContentViewX#setVisibility
+hook installed: vip.ui.menuListenPrompt -> ...PlayerScrollMenu#a1
+install summary: hooks installed=61 skipped=0
+```
+
+### 一个需要记住的判断失误
+
+这轮我三次把「隐藏显示」和「改变状态」混为一谈，都被用户直接纠正：
+
+1. 认为 mini player 那条提示是「播放状态」不该拦——实际它只有两种形态，
+   都是付费引导。
+2. 认为「不能截断试听计时、不能改变播放状态」也约束 UI 隐藏——实际那条约束
+   约束的是**逻辑**（计时器、鉴权、播放状态），不是渲染。隐藏一个 View
+   不会影响 `RewardAdFreeListenTimeManager` 的计数。
+3. 把免费听挂件剩余一半时显示的「试听」误认成另一页广告。
+
+教训：**判断一个 UI 元素该不该拦，看的是它展示什么内容、服务于什么目的，
+不是它长什么样或者叫什么名字**。控件名（`P` 叫得像个容器）、
+形状（我把 KPL 奖杯读成 T 恤、又读成红包）都会误导。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。
