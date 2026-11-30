@@ -32,9 +32,6 @@ class AutoClaimFeature : Feature {
     private var cacheLeft = -1
 
     @Volatile
-    private var cacheExpiredAt = 0L
-
-    @Volatile
     private var cacheUsed = -1
 
     @Volatile
@@ -105,7 +102,6 @@ class AutoClaimFeature : Feature {
         val left = (invoke(data, "getAuthLeftSeconds") as? Int) ?: return
         cacheLeft = left
         cacheAt = SystemClock.elapsedRealtime()
-        cacheExpiredAt = (invoke(data, "getAuthExpiredTime") as? Long) ?: 0L
         cacheUsed = (invoke(data, "getUsedTimes") as? Int) ?: -1
         cacheCap = (invoke(data, "getNumber") as? Int) ?: -1
         cacheCanShow = (invoke(data, "getCanShow") as? Int) ?: -1
@@ -117,19 +113,41 @@ class AutoClaimFeature : Feature {
         )
     }
 
+    /**
+     * 取一个 taskId 用于提交，**不做可用性判断**。
+     *
+     * ## 为什么不该在这里过滤
+     *
+     * 连着栽了两次，都是同一个毛病：
+     *
+     * 1. 先按 `task_type == 3` 挑 → 11-30 那天能领的 7 个任务全是 `task_type == 1`，挑不出来；
+     * 2. 改成按 `total_number > used_times` 挑 → 当天那批 `total_number` 全是 0，照样挑不出来。
+     *
+     * 这两条都是拿**任务卡片自己的状态**去卡整个领取流程。但实际情况是：
+     *
+     * - `task_type` 在 `p34` 非空分支里只被写进请求体做统计（`we5\i.java:219-232`），
+     *   代码根本不按它分支；
+     * - `total_number` 管的是"那个任务卡片还能不能点"，和能不能调发奖 API 是两件事；
+     * - 真正决定能不能领的是服务端的 `canShow` 与 `usedTimes`/`number`，这两个
+     *   [evaluate] 已经在判了。
+     *
+     * 所以这里只负责"**给出一个像样的 taskId**"：优先带 `entrance_id` 的真入口任务，
+     * 否则取第一个非空 id，最后兜底 [FALLBACK_TASK_ID]。永远返回非空。
+     */
     private fun pickTask(data: Any): String {
-        val tasks = invoke(data, "getTasks_info") as? Iterable<*> ?: return DEFAULT_TASK_ID
+        val tasks = invoke(data, "getTasks_info") as? Iterable<*> ?: return FALLBACK_TASK_ID
         return tasks.asSequence()
             .filterNotNull()
-            .firstOrNull { t ->
-                val id = invoke(t, "getTask_id") as? String ?: return@firstOrNull false
-                val type = (invoke(t, "getTask_type") as? Int) ?: 0
-                val totalNum = (invoke(t, "getTotal_number") as? Int) ?: 0
-                val usedTimes = (invoke(t, "getUsed_times") as? Int) ?: 0
-                id.isNotEmpty() && type == 3 && totalNum > 0 && usedTimes < totalNum
+            .mapNotNull { t ->
+                val id = invoke(t, "getTask_id") as? String ?: return@mapNotNull null
+                if (id.isEmpty()) return@mapNotNull null
+                val entrance = (invoke(t, "getEntrance_id") as? Int) ?: 0
+                id to entrance
             }
-            ?.let { invoke(it, "getTask_id") as? String }
-            ?: DEFAULT_TASK_ID
+            .sortedByDescending { it.second != 0 }
+            .firstOrNull()
+            ?.first
+            ?: FALLBACK_TASK_ID
     }
 
     private fun startWatchdog(ctx: FeatureContext) {
@@ -176,11 +194,13 @@ class AutoClaimFeature : Feature {
             return
         }
 
-        if (cacheExpiredAt < MIN_PLAUSIBLE_TS) {
-            ctx.log.info("auto claim: free listen not provisioned (expiredAt=$cacheExpiredAt), skip")
-            return
-        }
-
+        // 注意：这里**不能**用 authExpiredTime 判断「是否开通免费听」。
+        //
+        // 实测 2026-11-30：时长耗尽后服务端下发的是
+        // `authExpiredTime=0, authLeftSeconds=0` —— 0 表示「没有剩余时长了」，
+        // 而不是「用户没开通」。免费听是每次领来的临时额度，用完天然归零。
+        // 早期版本在这里要求 expiredAt 是真实时间戳，结果正是「时长空了需要补」
+        // 这一种情况被跳过，比不判还糟。现在只判 left。
         if (droughtClaimed) return
 
         val sinceAttempt = SystemClock.elapsedRealtime() - lastAttemptAt
@@ -195,7 +215,7 @@ class AutoClaimFeature : Feature {
             return
         }
 
-        val taskId = cacheTaskId ?: DEFAULT_TASK_ID
+        val taskId = cacheTaskId ?: FALLBACK_TASK_ID
         lastAttemptAt = SystemClock.elapsedRealtime()
         ctx.log.info(
             "auto claim: remaining ${remaining}s < ${THRESHOLD_SECONDS}s " +
@@ -295,8 +315,15 @@ class AutoClaimFeature : Feature {
     private companion object {
         const val THRESHOLD_SECONDS = 1800
         const val CLAIM_SECONDS = 10800
-        const val DEFAULT_TASK_ID = "Surprisetask"
-        const val MIN_PLAUSIBLE_TS = 1_000_000_000L
+
+        /**
+         * 任务表完全读不到时的兜底 taskId，也是首次实测走通的 `DetailPageProcessBar` 同类。
+         *
+         * 仅在 `getTasks_info` 取不到任何 id 时使用；正常情况下总是优先用服务端下发
+         * 的真实任务 id。
+         */
+        const val FALLBACK_TASK_ID = "Surprisetask"
+
         const val FIRST_DELAY_MS = 45_000L
         const val TICK_MS = 60_000L
         const val STALE_REFRESH_SEC = 1800L

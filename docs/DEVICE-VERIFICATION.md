@@ -464,6 +464,65 @@ u0_a318  48220 48469 ... futex_wait_queue 0 S KugouAutoClaimW
   - `ad.add.filter` / `ad.addAll.filter` / `vip.ui.keepBadgeHidden` / `reward.autoClaim.qualification`（`left=51297s used=8/10 canShow=1 task=Surprisetask`）均正常触发且无 `WARN`/`ERROR`。
 - **本轮未覆盖项**：本次仅执行冷启动冒烟（未手工切换至「我的」页、评论区、播放页、搜索页逐一触发页面级规则，也未触发 LSPosed 原地热重载验证 `onHotReloading`）。
 
+## 免费听补时长：跨天重置与连领验证（2026-11-30）
+
+上一节只验证了「不该动手时确实没动手」，这一节补上了真正触发的路径，并顺带确认了几个悬着的问题。
+
+### 跨天重置：已确认
+
+```
+11-29 23:46:40  usedTimes=8  authLeftSeconds=45119
+11-30 21:15:05  usedTimes=0  authLeftSeconds=0
+```
+
+`usedTimes` 归零、`number` 仍是 10。所以「次数每天刷新吗」这个一直悬着的问题答案是**会重置**。
+
+同时暴露了一个反直觉事实：**时长耗尽后 `authExpiredTime` 也是 0**。
+上一版拿它是否为真实时间戳来判「有没有开通免费听」，结果恰好把「时长空了、正需要补」
+这一种情况排除掉了，日志里全是 `free listen not provisioned (expiredAt=0), skip`。
+该判断已删除，现在只判 `authLeftSeconds`。
+
+### 实际补发（两次连领，各自独立进程）
+
+```
+21:20:39  remaining -43s < 1800s -> topping up 10800s via RecommendationFreeDialog
+21:20:40  granted=10800s detail=dynamic task, 1800,10800,s_seconds < c_seconds
+21:20:40  qualification left=10799s used=1/10
+
+21:32:09  remaining 20911s < 36000s -> topping up 10800s via Surprisetask
+21:32:09  granted=10800s detail=dynamic task, 1800,10800,s_seconds < c_seconds
+21:32:09  qualification left=31710s used=3/10
+```
+
+`usedTimes` 1 → 2 → 3 依次递增，两次都在新的进程里成功，说明**每次都能领**，
+没有被任务表的 `total_number` 卡住。
+
+> 第二次的阈值是临时改成 36000s 做触发的，测完已改回 1800s 并重新构建装机；
+> 仓库里没有留下测试值。
+
+### 一个必须记下的失误
+
+这轮我在同一个坑里摔了两次：先按 `task_type == 3` 过滤任务，再按
+`total_number > used_times` 过滤，两次都导致「挑不出任务」。用户两次直接指出
+「不可能，我这里显示还有浏览任务」「浏览任务每天都有」。
+
+根因是拿**任务卡片的显示状态**去卡**领取权限**。实测那天 52 个任务里可领的 7 个
+全是 `task_type == 1`；而 `task_type` 在 `p34` 非空分支里只写进请求体做统计，
+代码根本不按它分支。
+
+还有一个放大这个错误的因素：探针原先只打印任务表前 20 条，而可领的任务排在第 34/48/49/50/51 位，
+**日志里根本看不见**。探针已改成「可领的任务无论排多后都打出来」。
+
+教训有两条，都写进了 ARCHITECTURE：判断能不能领只认服务端频控字段；
+截断的日志不能用来下「没有」的结论。
+
+### 未做的一项（已评估后放弃）
+
+UI 倒计时 `RewardAdFreeListenTimeManager#g()` 可以改，但改了只影响显示 ——
+播放鉴权走 `ye5.f.b()`，比的是服务端下发的 `openTime` 和手机本地时钟，不经过 `g()`。
+让 `ye5.f.b()` 恒真才是真能放行，但那会替换授权判定本身、并跳过限流上报，故不做。
+分析过程见 [ARCHITECTURE.md](ARCHITECTURE.md) 的「倒计时不能卡」一节。
+
 ## 复验方法
 
 1. 安装调试包，在 LSPosed 只勾选酷狗音乐。关闭作用域可以做界面对照，切换前后都需冷启动，不必清除宿主数据。

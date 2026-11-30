@@ -245,6 +245,64 @@ ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真
 （`com.kugou.snow.LooperThreadThief.snowLoop`），任何依赖主线程时序的设计都不稳。
 线程通过 `HookManager.onTeardown` 绑定生命周期，在 `onHotReloading` 时立即置位停止并中断退出，避免热重载残留后台线程。
 
+#### 任务选择：不要用任务表字段卡领取流程
+
+这里连着栽了两次，都是同一个毛病 —— **拿任务卡片自己的显示状态去卡整个领取流程**：
+
+1. 先按 `task_type == 3` 挑。11-30 那天能领的 7 个任务全是 `task_type == 1`，一个都挑不出来。
+2. 改成按 `total_number > used_times` 挑。当天那批任务 `total_number` 全是 0，照样挑不出来。
+
+回查才看清楚：
+
+- `task_type` 在 `p34` 非空分支里**只被写进请求体做统计**（`we5\i.java:219-232`），
+  代码根本不按它分支，秒数完全由调用方传入；
+- `total_number` 管的是"那张任务卡片还能不能点"，和能不能调发奖 API 是两件事；
+- 真正决定能不能领的只有服务端的 `canShow` 与 `usedTimes`/`number`，这两个
+  `evaluate()` 本来就在判。
+
+所以 `pickTask()` 只负责"给出一个像样的 taskId"：优先带 `entrance_id` 的真入口任务，
+否则取第一个非空 id，最后兜底 `FALLBACK_TASK_ID`，**永远返回非空、不做可用性判断**。
+
+> 教训：判断"能不能领"只认服务端下发的频控字段。任务表里的字段描述的是界面，
+> 不是权限。
+
+#### 剩余时长为 0 不等于"没开通"
+
+时长耗尽后服务端下发的是 `authExpiredTime=0, authLeftSeconds=0`。早期版本拿
+`authExpiredTime` 是否为真实时间戳来判断"用户有没有开通免费听"，结果**恰好把
+"时长空了、正需要补"这一种情况排除掉了**，比不判还糟。免费听是每次领来的临时额度，
+用完天然归零，所以现在只判 `authLeftSeconds`。
+
+#### 倒计时不能卡（已评估，不做）
+
+UI 上的倒计时是 `RewardAdFreeListenTimeManager#g()`：
+
+```java
+long now = SystemUtils.e0() / 1000;
+return this.a <= 0 ? 0 : (this.a - now);
+```
+
+三处调用方全都只做展示：`ye5.k#F0`（埋点，`g() <= 0` 记 `"0"`）、
+`RewardAdFreeListenTimeManager$h`（刷新文本）、`PlayerFreeModeContentViewX#p0/i0`（绘制）。
+
+**播放鉴权不经过它**，走的是另一条链：
+
+```
+k0#o1(KGMusicWrapper)
+  └─ ye5.f.a(openTime)  →  ye5.f.b(openTime, ye5.g.a)
+        return (now >= openTime - ye5.g.a) ? 0 : 1;   // 0 = 过期
+  └─ FeeLimitedUtils.r(music, false)                  // 按 mixId 的播放次数限流
+```
+
+`openTime` 来自服务端下发的 `userAuthorization` 字符串，比较用的是**手机本地时钟**。
+
+所以卡住 `g()` 只会让屏幕上的数字不动，权限一秒都不会延长 —— 这是一条无效的路。
+真正能放行的是让 `ye5.f.b()` 恒真，但那是**替换授权判定本身**：它不仅影响领时长，
+还会让 `k0#o1` 的 `checkClearAuth` 分支跳过 `FeeLimitedUtils.s(p9)` 的限流上报，
+造成客户端行为与服务端账目不一致。**不做。**
+
+正确的做法仍是补时长：每一秒都是服务端真发的额度，服务端侧的账是平的。
+
 ## 观测探针
 
 `UiProbeFeature` / `RewardProbeFeature` / `BrowseProbeFeature` 只打印不动作，
@@ -254,6 +312,12 @@ ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真
 原 `BrowseTaskHooks` 是一条**已验证失效**的路（hook TME SDK 的 `com.qq.e.comm.plugin.util.bu#b(long)`，
 而实际 5 秒门槛在 H5/GDT 侧，实机命中数恒为 0）。该无效代码已从运行时移除，结论留档于此，
 避免以后有人再走一遍。
+
+**探针自身的截断会骗人。** `RewardProbeFeature` 原先只打印任务表的前 20 条
+（`MAX_TASKS`），而 11-30 那天真实任务有 **52** 条、可领的有 7 条且都排在 20 之后。
+只看日志会得出"今天没有可领任务"的错误结论 —— 这个误判直接导致了上文的 `task_type` 事故。
+现在改成：前 20 条照打，但**可领的任务无论排多后都额外打出来**。
+写探针时要记住，**截断的输出不能用来下"没有"的结论**。
 
 ## 广告位总表：19 个位置名
 

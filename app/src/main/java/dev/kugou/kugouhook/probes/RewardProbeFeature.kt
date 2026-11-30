@@ -45,7 +45,14 @@ class RewardProbeFeature : Feature {
                     val tasks = invokeGetter(data, "getTasks_info")
                     if (tasks is Iterable<*>) {
                         tasks.forEachIndexed { i, t ->
-                            if (i < MAX_TASKS) ctx.log.info("probe reward.task[$i] ${dumpFields(t, null)}")
+                            val totalNum = (invokeGetter(t, "getTotal_number") as? Int) ?: 0
+                            val usedTimes = (invokeGetter(t, "getUsed_times") as? Int) ?: 0
+                            // 只打前 MAX_TASKS 条；但"还能领"的任务无论排多后都要打出来，
+                            // 否则会像 11-30 那次一样，在只看前 20 条的情况下
+                            // 误判成"今天没有可领的浏览任务"（实际 52 条里有）。
+                            if (i < MAX_TASKS || (totalNum > 0 && usedTimes < totalNum)) {
+                                ctx.log.info("probe reward.task[$i] ${dumpFields(t, null)}")
+                            }
                         }
                         ctx.log.info("probe reward.task count=${tasks.count()}")
                     }

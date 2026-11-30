@@ -557,8 +557,65 @@ if (TextUtils.isEmpty(p34)) {
 `total_number` 个任务全部完成），和这里的单次发奖不是一回事 ——
 单次补 36000s 在量级上完全压过它。
 
-**次数是否每日刷新，没有确认。** `usedTimes` 和 `number` 都由服务端下发，
-本地看不到跨天行为，只能等第二天冷启动后读第一行资格日志来判定。
+**次数是否每日刷新 —— 2026-11-30 已确认会重置：**
+
+```
+11-29 23:46:40  usedTimes=8  authLeftSeconds=45119
+11-30 21:15:05  usedTimes=0  authLeftSeconds=0
+```
+
+同一次观测还带出一个反直觉事实：**时长耗尽时 `authExpiredTime` 也是 0**，不是保留旧值。
+我一度拿它当"有没有开通免费听"的标记，结果恰好把"时长空了正需要补"这一种情况排除掉了，
+日志里刷的全是 `free listen not provisioned (expiredAt=0), skip`。免费听是每次领来的
+临时额度，用完天然归零，只能认 `authLeftSeconds`。
+
+### 11.6 任务表字段管的是界面，不是权限
+
+选 taskId 时我连着错了两次，值得单独记一行：
+
+1. 按 `task_type == 3` 挑 —— 11-30 那天可领的 7 个任务**全是 `task_type == 1`**；
+2. 按 `total_number > used_times` 挑 —— 当天那批 `total_number` 全是 0。
+
+查 `we5\i.java:219-232` 才知道 `task_type` 只是 `v12_3.put("task_type", ...)` 写进请求体
+做统计，**`p34` 非空分支里没有任何 `if (task_type == ...)` 的分支**，秒数完全由调用方给。
+`total_number` 管的是"那张卡片还能不能点"。
+
+真正决定能不能领的只有 `canShow` 和 `usedTimes`/`number`。现在 `pickTask()` 不做任何
+可用性判断，只负责给一个像样的 id。
+
+> 顺带一个探针缺陷：`RewardProbeFeature` 原先只打印任务表前 20 条，而 11-30 可领的
+> 任务在第 34/48/49/50/51 位，**日志里根本看不见**，我据此下了"今天没任务"的错误结论。
+> 现在可领的任务无论排多后都会打出来。**截断的输出不能用来下「没有」的结论。**
+
+### 11.7 倒计时能改，但改了没用
+
+UI 上那个 `14:53:54` 是 `RewardAdFreeListenTimeManager#g()`：
+
+```java
+long now = SystemUtils.e0() / 1000;
+return this.a <= 0 ? 0 : (this.a - now);
+```
+
+`this.a` 是 `o()` 从 `userAuthorization` 解析出来的本地缓存值。查它的全部调用方
+（`rust_ASC findrefs method g --class ...`，12 处），**没有一处是用来做播放鉴权的**：
+`ye5.k#F0` 只把 `g() <= 0` 记成埋点 `"0"`，其余是刷文本和绘制。
+
+播放鉴权在另一条链上：
+
+```
+k0#o1(KGMusicWrapper)                                    // isLimitSongPreIntercept
+  └─ ye5.f.a(openTime)  →  ye5.f.b(openTime, ye5.g.a)
+        long now = SystemUtils.e0() / 1000;
+        return (now >= (openTime - ye5.g.a)) ? 0 : 1;    // 0 = 过期
+  └─ FeeLimitedUtils.r(music, false)                     // 按 mixId 的播放次数限流
+```
+
+`openTime` 来自服务端下发的 `userAuthorization` 字符串（`ye5.j.e()` 解析 `xxx:timestamp`），
+比较用的是**手机本地时钟** —— 所以这是"服务端发时间戳 + 本地比时钟"，不是实时问服务端。
+
+结论：卡住 `g()` 只是让数字不动，权限一秒都不延长。真能放行的是让 `ye5.f.b()` 恒真，
+但那会替换授权判定本身，并让 `k0#o1` 的 `checkClearAuth` 分支跳过 `FeeLimitedUtils.s(p9)`
+的限流上报，客户端行为和服务器账目就对不上了。**没做。**
 
 ---
 
