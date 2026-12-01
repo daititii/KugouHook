@@ -31,6 +31,7 @@ pwsh scripts/publish-lsposed.ps1
   所以两个仓库里的文件字节完全一致，发布说明里写的 sha256 也就是真的。
 - 在镜像仓库建一个 tag 为 `<versionCode>-<versionName>` 的 Release，APK 作为资产一起上传。
 - 同 tag 已存在时先删（`--cleanup-tag`，连 git tag 一起删），否则重建撞名。
+- 把主仓库 `README.md` 里的相对链接改写为上游完整 GitHub URL，并把 `README.md` 与 `SUMMARY` 同步到镜像仓库（内容未变化时自动跳过；可用 `pwsh scripts/publish-lsposed.ps1 -MetadataOnly` 单独同步文档而不重发 Release）。
 
 ## 官方硬性格式
 
