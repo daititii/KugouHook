@@ -18,21 +18,25 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── Flags.kt                 运行期开关（cache/kugouhook.flags）
 │   └── ApkVersion.kt            从 APK 二进制 manifest 读 versionCode
 ├── targets/
-│   └── KugouTargets.kt          集中管理宿主类名、混淆方法/字段名与 0x7f0a... 控件 ID
+│   ├── KugouTargets.kt          稳定锚点常量及 20.6.4 已审计版本的回退符号与 0x7f0a... ID
+│   ├── ResolvedSymbols.kt       Tier 3 语义发现结果与 JSON 缓存载体
+│   ├── DexKitLoader.kt          四级 libdexkit.so 加载回退链（适配 onPackageReady 无 Context 阶段）
+│   ├── DexKitScanner.kt         单会话 14 项窄范围语义扫描（接口/日志串/调用拓扑，要求唯一命中）
+│   └── SymbolResolver.kt        指纹缓存（cache/kugouhook.symbols.json）+ 按需调度 DexKitScanner
 ├── features/
-│   ├── ViewVisibilityGuard.kt   共享 View.setVisibility 守卫（整型 ID 快速路径过滤）
-│   ├── FeedAdFeature.kt         推荐流广告：CopyOnWriteArrayList.add(E) 先判包名再反射、广告 binder 压扁
-│   ├── MineBannerFeature.kt     「我的」页动态 banner：delegate 返回 null
-│   ├── SplashAdFeature.kt       TME 开屏素材成功回调改走 onNoAD
-│   ├── SplashGateFeature.kt     全屏运营推广开屏内容判定门控
-│   ├── CommentAdFeature.kt      评论流广告：ZT() 请求门控 + 写入兜底
-│   ├── PlayerAdFeature.kt       播放页三个广告位（play_card / play_top_bubble / mobile_live）
-│   ├── UpdatePromptFeature.kt   自动升级弹窗拦截（保留手动检查与强制升级）
-│   ├── AutoClaimFeature.kt      「免费听」按需补时长（守护线程绑定 onTeardown 安全退出）
-│   ├── HomePromoFeature.kt      推荐页角标 / 运营商推广 / 促销卡 / 网赚 icon（版本限定）
-│   ├── MinePromoFeature.kt      「我的」页及听书页角标 / 中心卡片 / 下拉金币引导（版本限定）
-│   ├── PlayerPromoFeature.kt    播放页/歌单页/蓝牙弹窗/付费拦截层（版本限定）
-│   └── SearchAdFeature.kt       搜索首页 banner 广告（版本限定）
+│   ├── ViewVisibilityGuard.kt   共享 View.setVisibility 守卫（整型 ID 快速路径 + 动态学习 feeBannerId）
+│   ├── FeedAdFeature.kt         推荐流广告：CopyOnWriteArrayList 过滤 + 接口/签名定位广告 binder
+│   ├── MineBannerFeature.kt     「我的」页动态 banner：纯反射唯一类型签名匹配
+│   ├── SplashAdFeature.kt       TME 开屏素材成功回调改走 onNoAD（DexKit 接口发现分发器）
+│   ├── SplashGateFeature.kt     全屏运营推广开屏内容判定门控（DexKit 调用拓扑发现）
+│   ├── CommentAdFeature.kt      评论流广告：日志字符串锚点定位请求门控
+│   ├── PlayerAdFeature.kt       播放页三个广告位（play_card / play_top_bubble / mobile_live 纯反射适配）
+│   ├── UpdatePromptFeature.kt   自动升级弹窗拦截（唯一签名 + toString 解析，保留强更与手动检查）
+│   ├── AutoClaimFeature.kt      「免费听」按需补时长（版本限定 + onTeardown 安全退出）
+│   ├── HomePromoFeature.kt      推荐页网赚 icon 跨版本 + 其余角标/运营槽位（版本限定）
+│   ├── MinePromoFeature.kt      「我的」页下拉动画与装扮运营图跨版本 + 其余角标/卡片（版本限定）
+│   ├── PlayerPromoFeature.kt    播放页/歌单页/蓝牙弹窗/付费拦截层/悬浮球核心跨版本 + 其余布局规则（版本限定）
+│   └── SearchAdFeature.kt       搜索首页 banner 广告（纯反射唯一签名跨版本）
 └── probes/
     ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe）
     ├── RewardProbeFeature.kt    激励视频发奖链路观测探针（reward.probe）
@@ -94,22 +98,26 @@ app/src/main/java/dev/kugou/kugouhook/
 安装失败也会进 `skipped`：目标解析成功但 `module.hook()` 抛了，这是**真丢失**，
 不能因为"找到方法了"就报 `skipped=0`。
 
-## ClassResolver：并发安全的纯反射查找
+## ClassResolver 与混合多版本解析（Hybrid Route A）
 
-`findClass` / `findMethod` / `findField` / `findDeclaredField` / `findExactMethod`，使用 `ConcurrentHashMap` + `Missing` 哨兵做正负双缓存。
+为了同时兼顾**跨版本可用性**与**宿主反调试 (`libFireEye-rqd.so`) 隔离**，目标解析按四层分级：
+
+1. **Tier 1（天然稳定）**：不依赖混淆符号（`CopyOnWriteArrayList`、`PAGRefreshHeaderView`、`PlayerFreeModeContentViewX`、`PlayerCard#getAds`）。
+2. **Tier 2（纯反射签名唯一匹配）**：`ClassResolver#findUniqueMethod` / `findUniqueFieldByType` 在稳定宿主类上按参数/返回/字段类型**唯一匹配**，不依赖混淆方法名与 `0x7f0a...` 资源 ID，零 native 依赖（覆盖 `MineBannerFeature`、`SearchAdFeature`、`UpdatePromptFeature`、`PlayerAdFeature.mobileLive`、`PlayerPromoFeature.feeBanner` 等）。
+3. **Tier 3（DexKit 语义发现 + 指纹缓存）**：`SymbolResolver` 按 `hostVersionCode + apkSize + apkMtime + moduleVersionCode` 缓存 `cache/kugouhook.symbols.json`。仅在宿主或模块首次升级（或 `dexkit.rescan=1`）时加载一次 `libdexkit.so` 跑 14 项窄范围语义查询并立即关闭，后续冷启动直接走缓存、零 native 加载。其中 4 项是「方法体引用了某条全 DEX 唯一字符串」的锚点查询（`scanUniqueStringMethod`），用来定位改名后的 Tier 4 入口。`kugouhook.flags` 支持 `dexkit.scan=0` 一键禁用 DexKit 用于真机隔离对比。
+4. **Tier 4（半结构化的版本规则）**：早期这些规则依赖顶层全混淆类与 `0x7f0a...` 控件 ID，
+   因此严格受 `isAuditedVersion` 保护。**20.8.8 起改成两级**：能结构化的（唯一签名、
+   全 DEX 唯一字符串、`View`/`UserInfoHelper` 这类稳定类型组合）在非审计版本上随时解析；
+   只有真正逐版本漂移的资源 ID 与已确认改名的类/方法，收进 `KugouTargets.V20889` 这样的
+   版本 profile。**仍然不做短混淆名兜底**——20.8.8 上 `yk0.g` / `ce.f` / `binder.c`
+   撞名的教训还在，profile 里只允许写「用 rust_ASC 实测确认过」的项。
+
+`ClassResolver` 使用 `ConcurrentHashMap` + `Missing` 哨兵做正负双缓存；`findMethodExactTypes` 用于还原 DexKit 扫描到的精确重载，避免按名字模糊匹配落到错误重载上。
 
 ## 目标契约与版本号单一数据源
 
-- `targets/KugouTargets.kt` 统一承载所有宿主混淆类名、方法名、字段名及 `0x7f0a...` 资源 ID，`features/` 与 `probes/` 只消费契约，不把硬编码符号散落在业务逻辑中。
+- `targets/KugouTargets.kt` 统一承载稳定锚点常量、已审计版本（20.6.4）的回退符号与 `0x7f0a...` 资源 ID，以及按版本号分组的 profile（已实测：`V20889`）。profile 里只放**天生逐版本漂移**的资源 id 和已确认改名的类/方法，hook 逻辑本身不出现版本号分支。
 - 模块版本号以 `app/src/main/resources/META-INF/xposed/module.prop` 为唯一源头，`app/build.gradle.kts` 在配置期读取并注入 `defaultConfig` 与 `BuildConfig`，避免两处版本漂移。
-
-不引 DexKit 有两个原因：
-
-1. **不需要**。目标类名是动态分析实机 dump 出来的确定值，不需要运行时扫 dex 找特征。
-2. **少一层风险**。DexKit 要 native 库、要跨 ABI、要在目标进程里跑 dex 解析，
-   而宿主带着 `libFireEye-rqd.so` 这种反调试库 —— 多引一个 native 依赖就多一处可能被判定异常。
-
-缓存是必须的：反射查类在 23 万类的 APK 上不便宜，但每个目标只查一次。
 
 ## features/：核心主线与判据
 
@@ -175,9 +183,10 @@ app/src/main/java/dev/kugou/kugouhook/
 
 三条约束决定了它的写法：
 
-1. **只对 20.6.4 生效。** 这些规则依赖具体控件 ID（如队列横幅的 `0x7f0aafe3`），
-   换了版本 ID 可能指向别的控件。与其冒险误伤，不如在新版本上明确跳过——
-   四个 Feature 均声明 `requiresAuditedVersion = true`，由 `FeatureRegistry` 统一检查 `isAuditedVersion`。
+1. **跨版本靠结构，不靠控件 ID。** 20.6.4 走已审计的精确符号；20.8.8 上同一批规则改由
+   「唯一签名 / 全 DEX 唯一字符串 / 稳定字段类型」解析，只把资源 ID 与确认改名的类方法收进
+   `KugouTargets.V20889`。两条路径都在 `isAuditedVersion` 处分开，20.6.4 的行为不受影响。
+   实测：20.8.8 上 `resolved=14/14`、`installed=52 skipped=3`（3 条是调试探针）。
 2. **拦的是"呈现"，不是"能力"。** 自动购买弹窗只在它即将弹出时短路，
    试听计时、播放状态、会员权限一律不碰。用户仍然只能按原有权限听歌。
 3. **共享容器不能整体隐藏。** 搜索历史那次事故就是教训：`uo_` 同时承载历史、

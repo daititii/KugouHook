@@ -626,3 +626,69 @@ k0#o1(KGMusicWrapper)                                    // isLimitSongPreInterc
   仍可能有广告请求发出（但 L1 在 `add` 层拦截，已经能覆盖绝大多数）。
 - 长期生效需要 LSPatch/LSPosed 静态注入（在类加载前就 hook 好），但要处理签名校验与 FireEye。
 - 静态分析不可用：JADX 在 23 万类上 4GB 堆直接 OOM，本记录全部结论来自动态分析。
+
+## 十三、20.8.8（versionCode 20889）逆向事实（2026-12-01）
+
+### 13.1 全 DEX 唯一的字符串锚点
+
+改名后仍然稳定的锚点不是类名，而是宿主自己写死的日志串 / 固定文案。用
+`rust_ASC findrefs <apk> string "<串>"` 实测**全 DEX 只有一个方法引用**：
+
+| 字符串 | 20.6.4 命中 | 20.8.8 命中 | 用途 |
+|---|---|---|---|
+| `NameplateContainer updateView` | `QuickItemViewHolder#S6` | `#B8` | 推荐页快捷入口徽章绑定 |
+| `prepareShow cardview` | `pc5.j#J` | `ei5.j#J` | 广告 VIP 自动起播卡预备 |
+| `renderOperationAd` | `QuickItemViewHolder#y7` | `#b9` | 快捷入口下方运营推广条 |
+| `show type:` | `ListenPromptBarDelegate#w1` | `#Q1` | 迷你条上方提示条显示入口 |
+
+这四条直接接进 `DexKitScanner.scanUniqueStringMethod`，命中数必须恰好 1，否则放弃。
+
+### 13.2 类/方法/字段改名表（已实测）
+
+| 20.6.4 | 20.8.8 | 说明 |
+|---|---|---|
+| `us.td#l(View, UserInfoHelper, ge1.a)` | `lv.eg#z(View, UserInfoHelper, vi1.a)` | 「我的」页头部徽章代理；签名结构不变，只换类/方法/生命周期类 |
+| `us.dd#R`（头部根字段 `C`） | 同一条 `lv.eg#z` 的 `args[0]` | 头部根视图由徽章代理第 1 参传入，徽章+两张卡一条 hook 搞定 |
+| `hs.d` / `hs.c` | `yu.d` / `yu.c`，绑定入口 `C(yu.c)` | 听书页角标 |
+| `uc.l0` / `pc5.j` | `ei5.j` 等 | 渲染/委托类普遍换包 |
+| `com.kugou.android.app.playbar.e1#v(JJJ)` | `playbar.f1#y(JJJ)` | `e1` 在 20.8.8 只剩空 synthetic 壳，实类为 `f1`；子类 `n0` 覆写后调 `super.y`，钩基类即覆盖 |
+| `ListenPromptBarDelegate#m0(View)` / `#w1()` | `#w0(View)` / `#Q1()`；新增 `#u0()` 隐藏 | 旧 `w1` 在 20.8.8 变成 int 字段 setter，按旧名挂会**静默失效** |
+| `PlayerPendantWidgetX#S(View)` / `#x0()` | `#Z(View)` / `#R0()`；`S(Context)` 变成 inflate AI 气泡 | 外壳边界方法整体位移 |
+| `QueueListSlidingLayout#I0(Z)` | `#K0(Z)`（`I0` 变无参且不含 banner） | 语义互换，按旧名挂等于没装 |
+| `PlayerScrollMenu#a1(KGMusicWrapper, boolean)` | `#t2(KGMusicWrapper, boolean)` | 签名结构可唯一匹配，不必按名 |
+
+### 13.3 资源 ID 全线换域
+
+`0x7f0a...` 在两版之间**数值和名字都会变**，例如同一数值 `0x7f0a5b87` 在
+20.6.4 是 `id/s69`、20.8.8 是 `id/s1e`（另一个布局里的无关 ImageView）。
+已实测映射（20.8.8）：
+
+| 含义 | 20.6.4 | 20.8.8 |
+|---|---|---|
+| 我的页 VIP 角标 / 容器 | `qtc` / `qtd` | `qzx`(0x7f0a55f7) / `qzy`(0x7f0a55f8) |
+| 我的页会员中心卡 / 金币中心卡 | `hxb1` / `hnm0` | `iip0`(0x7f0ae263) / `i9l0`(0x7f0adf77) |
+| 听书角标容器 / 角标 | `hnv1` / `s68` | `i9u1`(0x7f0adf8a) / `sdr`(0x7f0a5d75) |
+| 首页快捷入口角标 | `s69` | `sds`(0x7f0a5d76) |
+| 首页运营槽 | `hnf1` | `i9d0`(0x7f0adf67) |
+| 播放条试听标 | `tm1`(0x7f0acb8e) | `h2q1`(0x7f0ad1ca) |
+| 队列横幅 | `afe3` | `eac0`(0x7f0ab42e) |
+| 菜单提示文案 / 按钮 | `d400`/`hbd0`/`cyi` | `hwl1`(0x7f0adbb6) / `cve`(0x7f0a0a74) |
+| 迷你条提示条根 | `ubt` | 运行时 `0x7f0a6979`（实测日志） |
+
+### 13.4 一个反直觉的坑：菜单提示行不在 PlayerScrollMenu 的窗口树里
+
+「更多」面板顶部那条「免费听歌权益剩余时长…」在 20.8.8 上：
+
+- `PlayerScrollMenu#t2` 会被**高频调用**（实测每秒多次，不像面板绑定入口），
+  在 `rootView` 里按 `id/hwl1`(0x7f0adbb6) 找不到该控件；
+- 也就是说这条提示行由另一个 panel 渲染，凭 `a1`/`t2` 和 id 都够不着。
+
+最后用的是 `TextView#setText`：文案前缀命中（`免费听歌权益` / `剩余免费听歌时长` / `赚更多时间`）
+就把它的父行压掉。代价是这是**全局高频 hook**，与「不对高频全局方法下钩」的纪律相悖，
+后续应换成该 panel 的专用绑定入口。`id/hwl1` 本身是存在的（`res2028.txt` 可查），
+只是不在那条窗口树里。
+
+### 13.5 扫描开销
+
+20.8.8 首启：`dexkit loaded via System.loadLibrary`，`symbols: source=dexkit resolved=14/14 scanMs=1334`；
+二启 `source=cache`，无 native 加载。比 20.6.4 的 10 项查询多约 350ms，一次性成本。

@@ -22,8 +22,47 @@ class ViewVisibilityGuard {
     private val operationSlots = Collections.synchronizedMap(WeakHashMap<View, Unit>())
     private val feeBanners = Collections.synchronizedMap(WeakHashMap<View, (View) -> Boolean>())
 
+    private val badgeIdsLock = Any()
+    @Volatile
+    private var badgeIds: IntArray = IntArray(0)
+
+    /** 登记一个「属于角标/运营卡」的控件 id，让 `setVisibility(VISIBLE)` 重显时被拦住。 */
+    fun registerBadgeId(id: Int) {
+        if (id == View.NO_ID) return
+        synchronized(badgeIdsLock) {
+            val current = badgeIds
+            for (i in current.indices) {
+                if (current[i] == id) return
+            }
+            val next = current.copyOf(current.size + 1)
+            next[current.size] = id
+            badgeIds = next
+        }
+    }
+
+    private fun registerBadgeIds(vararg ids: Int) {
+        for (id in ids) registerBadgeId(id)
+    }
+
+    @Volatile
+    private var feeBannerId: Int = View.NO_ID
+
+    @Volatile
+    private var operationSlotId: Int = View.NO_ID
+
     fun ensureInstalled(ctx: FeatureContext) {
         if (!installed.compareAndSet(false, true)) return
+        if (ctx.isAuditedVersion) {
+            registerBadgeIds(
+                KugouTargets.HomePromo.HOME_VIP_BADGE_ID,
+                KugouTargets.MinePromo.MINE_VIP_BADGE_ID,
+                KugouTargets.MinePromo.MINE_VIP_CONTAINER_ID,
+                KugouTargets.MinePromo.BOOK_VIP_CONTAINER_ID,
+                KugouTargets.MinePromo.MINE_VIP_CARD_ID,
+                KugouTargets.MinePromo.MINE_COIN_CARD_ID,
+                KugouTargets.PlayerPromo.QUEUE_VIP_BANNER_ID,
+            )
+        }
         val visibility = ctx.resolver.findExactVoid(View::class.java, "setVisibility", Integer.TYPE)
         ctx.hooks.onTeardown(HOOK_ID) { clear() }
         ctx.hooks.install(HOOK_ID, visibility, requireVoid = true) { chain ->
@@ -41,11 +80,13 @@ class ViewVisibilityGuard {
         if (isBadgeId(id)) {
             return boundBadges.containsKey(view)
         }
-        if (id == KugouTargets.PlayerPromo.FEE_BANNER_ID) {
+        val fbId = feeBannerId
+        if (fbId != View.NO_ID && id == fbId) {
             val predicate = feeBanners[view] ?: return false
             return predicate(view)
         }
-        if (id == KugouTargets.HomePromo.HOME_OPERATION_AD_ID) {
+        val opId = operationSlotId
+        if (opId != View.NO_ID && id == opId) {
             return operationSlots.containsKey(view)
         }
         return false
@@ -66,6 +107,7 @@ class ViewVisibilityGuard {
     }
 
     fun markOperationSlot(view: View) {
+        operationSlotId = view.id
         operationSlots[view] = Unit
     }
 
@@ -74,24 +116,26 @@ class ViewVisibilityGuard {
     }
 
     fun markFeeBanner(view: View, shouldHide: (View) -> Boolean) {
+        feeBannerId = view.id
         feeBanners[view] = shouldHide
     }
 
     fun clear() {
+        feeBannerId = View.NO_ID
+        operationSlotId = View.NO_ID
         boundBadges.clear()
         operationSlots.clear()
         feeBanners.clear()
+        synchronized(badgeIdsLock) { badgeIds = IntArray(0) }
     }
 
-    private fun isBadgeId(id: Int): Boolean = when (id) {
-        KugouTargets.HomePromo.HOME_VIP_BADGE_ID,
-        KugouTargets.MinePromo.MINE_VIP_BADGE_ID,
-        KugouTargets.MinePromo.MINE_VIP_CONTAINER_ID,
-        KugouTargets.MinePromo.BOOK_VIP_CONTAINER_ID,
-        KugouTargets.MinePromo.MINE_VIP_CARD_ID,
-        KugouTargets.MinePromo.MINE_COIN_CARD_ID,
-        KugouTargets.PlayerPromo.QUEUE_VIP_BANNER_ID -> true
-        else -> false
+    private fun isBadgeId(id: Int): Boolean {
+        if (id == View.NO_ID) return false
+        val ids = badgeIds
+        for (i in ids.indices) {
+            if (ids[i] == id) return true
+        }
+        return false
     }
 
     private companion object {

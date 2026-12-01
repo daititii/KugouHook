@@ -660,3 +660,64 @@ install summary: hooks installed=61 skipped=0
 4. 推荐流下拉刷新并向下滚动，等待实际业务拦截日志。`hook hit` 只证明列表方法被调用，不能证明广告被过滤；批量过滤日志也不能区分 `InnerAdBean` 与 `CompeteAdBean`。
 
 开屏安装失败只能在 LSPosed 的真实加载流程中复现，本次以同设备、同宿主版本的冷启动作为安装回归验证，未添加会跳过框架的 JVM 模拟测试。
+
+## 20.8.8 跨版本适配（2026-12-01）
+
+宿主 20.8.8 / versionCode `20889`（真机安装包 180,348,929 字节，与 `kugou-2088-latest.apk` 一致），
+模块 v0.1.5（versionCode 6，Release）。设备未做多用户/双开，也没有回退 20.6.4：
+20.6.4 的备份保持原样（`/data/local/tmp/kg20649_bak/`、`/sdcard/Android/data/com.kugou.android.bak20649`）。
+
+### 做了什么
+
+把原先被 `isAuditedVersion` 整块挡掉的 Tier 4 规则补成「非审计版本走结构解析」，
+20.6.4 的审计分支一行未改：
+
+- `DexKitScanner` 新增 4 条**全 DEX 唯一字符串**查询：
+  `"NameplateContainer updateView"`（`QuickItemViewHolder#B8`）、
+  `"prepareShow cardview"`（`ei5.j#J`）、
+  `"renderOperationAd"`（`#b9`）、`"show type:"`（`ListenPromptBarDelegate#Q1`）。
+- `KugouTargets.V20889` 只放**天生逐版本漂移**的资源 id 和已确认改名的类/方法
+  （`playbar.f1#y`、`ListenPromptBarDelegate#w0`、`lv.eg`、`yu.d#C`、`QueueListSlidingLayout#K0`、`PlayerScrollMenu#t2`）。
+- `MinePromoFeature`：徽章与两张卡合并成一条结构 hook（`void(View, UserInfoHelper, *)` 唯一匹配），
+  用 `args[0]` 当头部根视图；`id/qzh`（会员自己的铭牌）不在隐藏名单里。
+- `HomePromoFeature`：角标按 `B8` 绑定 + 版本 id 定位；促销卡按 `J()` 预备入口拦截。
+- `PlayerPromoFeature`：迷你条提示条按 `Q1`/`w0`，播放条 `f1#y`，挂件 `canShow→false` + `setVisibility` 兜底，
+  队列 `K0`，菜单提示条改为 `TextView#setText` 按文案前缀识别后压父行。
+- `ViewVisibilityGuard` 增加 `registerBadgeId()`，让逐版本漂移的资源 id 也能获得「异步重显时继续隐藏」的保护。
+
+### 实测结果
+
+```
+symbols: source=dexkit resolved=14/14 scanMs=1334
+install summary: hooks installed=52 skipped=3
+lost=[probe.reward.qualification, probe.reward.submit, probe.browse.landingPageCallback]
+```
+
+`skipped` 的 3 条全是 `reward.probe=1` 打开的调试探针（`we5.i` 在 20.8.8 已改名），
+Tier 1/2/3 核心规则 0 跳过。命中日志：
+
+```
+hidden home VIP badge
+hidden audiobook VIP badge
+suppressed listen prompt bar (root id=0x7f0a6979 -> GONE)
+hidden mine VIP badge
+hidden mine VIP center card
+hidden mine coin center card
+hidden free-mode pendant view (setVisibility -> GONE)
+hidden player menu listen prompt row
+```
+
+界面逐项确认：我的页「¥1开通VIP/¥8开通SVIP」角标、会员中心卡、金币中心入口消失，
+会员铭牌与勋章仍在；首页头像旁角标与迷你条上方提示消失；播放页右侧挂件（含 ×）与底部
+「剩余免费听歌时长…续时长」消失；「更多」菜单顶部提示行消失；搜索首页 banner 仍然被拦。
+
+截图：`_artifacts/shots/r1_mine.png`、`r1_home.png`、`r1_player.png`。
+
+### 未验 / 待办
+
+- **队列 VIP 横幅**（`QueueListSlidingLayout#K0`）：已安装并在真机上验证——
+  队列里放入会员歌曲后，播放页队列不再弹出会员推广横幅（用户 2026-12-01 实测）。
+- **20.6.4 真机回归**：设备未回退，本轮只保证审计分支代码未改动（新增逻辑全在 `else` 分支）。
+  下次回到 20.6.4 时需要跑一次 `install summary` 对比（基线：53~61 条，视 flags 而定）。
+- **菜单提示条用的是全局 `TextView#setText`**：过滤条件只是一次 `contains`，但严格说偏离了
+  「不对高频全局方法下 hook」的纪律；后续应换成该 panel 的专用绑定入口（本轮未找到，`t2` 与 `id/hwl1` 都不成立）。

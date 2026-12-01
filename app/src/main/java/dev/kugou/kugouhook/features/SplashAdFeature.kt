@@ -15,12 +15,14 @@ class SplashAdFeature : Feature {
     override val id = "splash-ad"
 
     override fun install(ctx: FeatureContext) {
-        val dispatcher = ctx.resolver.findClass(KugouTargets.Splash.DISPATCHER)
+        val dispatcherName = ctx.symbols.splashDispatcherClass
+            ?: if (ctx.isAuditedVersion) KugouTargets.Splash.DISPATCHER else null
+        val dispatcher = dispatcherName?.let { ctx.resolver.findClass(it) }
         val listener = ctx.resolver.findClass(KugouTargets.Splash.LISTENER)
         if (dispatcher == null || listener == null || !listener.isAssignableFrom(dispatcher) ||
             Modifier.isAbstract(dispatcher.modifiers)
         ) {
-            skipAll(ctx, "concrete dispatcher ${KugouTargets.Splash.DISPATCHER} not found")
+            skipAll(ctx, "concrete dispatcher ${dispatcherName ?: "<unresolved>"} not found")
             return
         }
 

@@ -84,6 +84,71 @@ class ClassResolver(
         return (prev ?: resolved) as? Method
     }
 
+    /**
+     * 按精确参数类型列表查方法（不降级到按名字模糊匹配），用于还原 DexKit 扫描到的具体重载。
+     */
+    fun findMethodExactTypes(className: String, methodName: String, paramTypeNames: List<String>): Method? {
+        val key = "exact:$className#$methodName(${paramTypeNames.joinToString(",")})"
+        methodCache[key]?.let { return it as? Method }
+
+        val c = findClass(className)
+        if (c == null) {
+            methodCache.putIfAbsent(key, Missing)
+            return null
+        }
+
+        val resolved = try {
+            val types = paramTypeNames.map { resolveType(it) }
+            c.getDeclaredMethod(methodName, *types.toTypedArray())
+                .takeIf { !Modifier.isAbstract(it.modifiers) }
+                ?.also { it.isAccessible = true }
+        } catch (_: NoSuchMethodException) {
+            log.warn("exact method not found: $key")
+            null
+        } catch (t: Throwable) {
+            log.warn("exact method lookup failed: $key (${t.javaClass.simpleName})")
+            null
+        }
+
+        val prev = methodCache.putIfAbsent(key, resolved ?: Missing)
+        return (prev ?: resolved) as? Method
+    }
+
+    /**
+     * 按签名谓词查找唯一非抽象方法：仅当匹配数量恰好为 1 时返回，避免重载撞名误挂。
+     */
+    fun findUniqueMethod(owner: Class<*>, predicate: (Method) -> Boolean): Method? {
+        val matches = owner.declaredMethods.filter { !Modifier.isAbstract(it.modifiers) && predicate(it) }
+        return when (matches.size) {
+            1 -> matches.single().also { it.isAccessible = true }
+            0 -> null
+            else -> {
+                log.warn(
+                    "ambiguous method match on ${owner.name}: " +
+                        matches.joinToString(", ") { "${it.name}(${it.parameterTypes.joinToString(",") { p -> p.simpleName }})" }
+                )
+                null
+            }
+        }
+    }
+
+    /**
+     * 按字段类型查找唯一非静态字段：仅当匹配数量恰好为 1 时返回。
+     */
+    fun findUniqueFieldByType(owner: Class<*>, fieldType: Class<*>): Field? {
+        val matches = owner.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && fieldType.isAssignableFrom(it.type)
+        }
+        return when (matches.size) {
+            1 -> matches.single().also { it.isAccessible = true }
+            0 -> null
+            else -> {
+                log.warn("ambiguous field match on ${owner.name} for ${fieldType.simpleName}: ${matches.map { it.name }}")
+                null
+            }
+        }
+    }
+
     /** 按精确返回类型与参数类型查找非抽象方法。 */
     fun findExactMethod(
         owner: Class<*>,
@@ -144,6 +209,10 @@ class ClassResolver(
     }
 
     private fun resolveType(name: String): Class<*> {
+        if (name.endsWith("[]")) {
+            val component = resolveType(name.removeSuffix("[]"))
+            return java.lang.reflect.Array.newInstance(component, 0).javaClass
+        }
         return when (name) {
             "boolean" -> java.lang.Boolean.TYPE
             "byte" -> java.lang.Byte.TYPE

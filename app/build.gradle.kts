@@ -78,6 +78,10 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // LSPosed loads module JNI libs from base.apk!/lib/<abi>, which requires STORED entries.
+            useLegacyPackaging = false
+        }
         resources {
             merges += "META-INF/xposed/*"
             excludes += setOf(
@@ -102,7 +106,7 @@ android {
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
-
+    implementation("org.luckypray:dexkit:2.3.0")
 }
 
 

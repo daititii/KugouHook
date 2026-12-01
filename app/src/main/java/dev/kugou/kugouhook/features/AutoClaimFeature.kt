@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class AutoClaimFeature : Feature {
 
     override val id = "auto-claim"
+    override val requiresAuditedVersion = true
 
     private val total = AtomicInteger(0)
     private val busy = AtomicBoolean(false)

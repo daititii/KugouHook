@@ -10,21 +10,17 @@ import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 播放页、歌单页与迷你播放栏的会员促销与拦截层清理（仅对已审计版本生效）：
- * - 迷你播放栏试听提示（`vip.ui.miniPlayerPrompt`）
- * - 歌单/专辑页运营商积分及会员歌曲提示横幅（`vip.ui.feeBanner`）
- * - 歌单/专辑详情页头部横向推广位（`vip.ui.specialHeaderAd`）
- * - 蓝牙耳机连接后的会员促销弹窗（`vip.ui.bluetoothPromo`）
- * - 播放队列推广横幅（`vip.ui.queueVipBanner`）
- * - 迷你播放栏试听标签（`vip.ui.playbarTrialLabel`）
- * - 点击 VIP 歌曲后弹出的付费购买推广层（`vip.ui.playbackPurchasePrompt`）
+ * 播放页、歌单页与迷你播放栏的会员促销与拦截层清理：
+ * - 跨版本（Tier 1/2/3）：`vip.ui.feeBanner`、`vip.ui.specialHeaderAd`、`vip.ui.bluetoothPromo`、
+ *   `vip.ui.playbackPurchasePrompt`、`vip.ui.freeModePendant`、`vip.ui.playerPendant.touch`/`.intercept`、
+ *   `vip.ui.listenPromptBar`、`vip.ui.playbarTrialLabel`、`vip.ui.queueVipBanner`、`vip.ui.menuListenPrompt`
+ * - 仅已审计版本：`vip.ui.miniPlayerPrompt`、`vip.ui.playerPendant` 外壳字段绑定
  */
 class PlayerPromoFeature(
     private val guard: ViewVisibilityGuard
 ) : Feature {
 
     override val id = "player-promo"
-    override val requiresAuditedVersion = true
 
     private val seenBar = AtomicBoolean()
     private val seenCarrierBanner = AtomicBoolean()
@@ -40,17 +36,142 @@ class PlayerPromoFeature(
     private val seenMenuPrompt = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
-        guard.ensureInstalled(ctx)
-        installMiniPlayerPrompt(ctx)
         installFeeBanner(ctx)
         installSpecialHeaderAd(ctx)
         installBluetoothPromo(ctx)
-        installQueueVipBanner(ctx)
-        installPlaybarTrialLabel(ctx)
         installPlaybackPurchasePrompt(ctx)
+        installPendantInnerAndTouch(ctx)
+        installPlaybarTrialLabel(ctx)
         installListenPromptBar(ctx)
-        installFreeModePendant(ctx)
-        installMenuListenPrompt(ctx)
+
+        if (ctx.isAuditedVersion) {
+            guard.ensureInstalled(ctx)
+            installPendantOuterBind(ctx)
+            installMiniPlayerPrompt(ctx)
+            installQueueVipBanner(ctx)
+            installMenuListenPrompt(ctx)
+        } else {
+            guard.ensureInstalled(ctx)
+            installPendantCanShowBlock(ctx)
+            installQueueVipBannerCrossVersion(ctx)
+            installMenuListenPromptCrossVersion(ctx)
+        }
+    }
+
+    /**
+     * 非审计版本的播放页挂件：直接让 `canShow()` 返回 false。
+     *
+     * 实测外壳是独立悬窗（layout 只含 pill/pager/×），`canShow()` 是
+     * `PlayerFreeModeWidgetUtils` 每次 `WindowManager.addView` 之前的唯一闸门，
+     * 拦在这里窗口根本不会挂上去，比压子 View 干净得多。
+     * 再用 `setVisibility(int)` 兜一层：任何试图让它 VISIBLE 的调用都不执行。
+     *
+     * `setVisibility(boolean)` 是宿主状态机（计时/上报），**不碰**。
+     */
+    private fun installPendantCanShowBlock(ctx: FeatureContext) {
+        val hookId = "vip.ui.playerPendant"
+        val widget = ctx.resolver.findClass(KugouTargets.PlayerPromo.PLAYER_PENDANT)
+        if (widget == null) {
+            ctx.hooks.reportLoss(hookId, "PlayerPendantWidgetX not found")
+            return
+        }
+        val canShow = ctx.resolver.findExactMethod(widget, java.lang.Boolean.TYPE, "canShow")
+            ?: ctx.resolver.findUniqueMethod(widget) { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount == 0 &&
+                    m.returnType == java.lang.Boolean.TYPE
+            }
+        ctx.hooks.install("$hookId.canShow", canShow) { _ -> false }
+
+        val setVisibility = ctx.resolver.findExactVoid(widget, "setVisibility", Integer.TYPE)
+        ctx.hooks.install("$hookId.hide", setVisibility, requireVoid = true) { chain ->
+            if ((chain.args.getOrNull(0) as? Int) == View.GONE || PENDANT_OUTER_GUARD.get() != null) {
+                chain.proceed()
+            } else {
+                val view = chain.thisObject as? View
+                if (view != null && view.visibility != View.GONE) {
+                    PENDANT_OUTER_GUARD.set(Unit)
+                    try {
+                        view.visibility = View.GONE
+                    } finally {
+                        PENDANT_OUTER_GUARD.remove()
+                    }
+                }
+                null
+            }
+        }
+    }
+
+    /** 非审计版本的播放队列会员推广横幅（20.8.8 的更新入口是 `K0(boolean)`）。 */
+    private fun installQueueVipBannerCrossVersion(ctx: FeatureContext) {
+        val hookId = "vip.ui.queueVipBanner"
+        val owner = ctx.resolver.findClass(KugouTargets.PlayerPromo.QUEUE_LAYOUT)
+        val bannerField = owner?.let {
+            ctx.resolver.findDeclaredField(it, KugouTargets.PlayerPromo.QUEUE_BANNER_FIELD)
+        }?.takeIf { View::class.java.isAssignableFrom(it.type) }
+        val method = owner?.let {
+            ctx.resolver.findExactVoid(
+                it,
+                KugouTargets.V20889.QUEUE_UPDATE_METHOD,
+                Boolean::class.javaPrimitiveType!!
+            )
+        }
+        if (owner == null || bannerField == null || method == null) {
+            ctx.hooks.reportLoss(hookId, "queue promotion view not found")
+            return
+        }
+        val bannerId = KugouTargets.V20889.QUEUE_VIP_BANNER_ID
+        guard.registerBadgeId(bannerId)
+        ctx.hooks.install(hookId, method, requireVoid = true) { chain ->
+            val result = chain.proceed()
+            val banner = bannerField.get(chain.thisObject) as? View
+            guard.hideBadge(
+                banner?.takeIf { it.id == bannerId },
+                seenQueueBanner,
+                "queue VIP banner",
+                ctx.log
+            )
+            result
+        }
+    }
+
+    /**
+     * 非审计版本的「更多」菜单顶部提示条。
+     *
+     * 20.8.8 上它不在 `PlayerScrollMenu` 的窗口树里（`id/hwl1` 在 `rootView` 里找不到），
+     * 之前按 `t2`/字段都不成立。改为在 `TextView#setText` 上按文案前缀识别：
+     * 宿主把「免费听歌权益剩余时长…」写进这条专用提示行时，连同它的父行一起压掉。
+     * 文案只在少数几个固定位置出现，过滤成本是一次 `contains`。
+     */
+    private fun installMenuListenPromptCrossVersion(ctx: FeatureContext) {
+        val hookId = "vip.ui.menuListenPrompt"
+        val setText = ctx.resolver.findExactVoid(TextView::class.java, "setText", CharSequence::class.java)
+        if (setText == null) {
+            ctx.hooks.reportLoss(hookId, "TextView#setText not found")
+            return
+        }
+        ctx.hooks.install(hookId, setText, requireVoid = true) { chain ->
+            val result = chain.proceed()
+            val text = chain.args.getOrNull(0) as? CharSequence
+            if (text != null && isListenPromptText(text)) {
+                runCatching {
+                    val tv = chain.thisObject as? View ?: return@runCatching
+                    val parent = tv.parent as? View
+                    if (parent != null) {
+                        guard.registerBadgeId(parent.id)
+                        guard.hideBadge(parent, seenMenuPrompt, "player menu listen prompt row", ctx.log)
+                    }
+                }
+            }
+            result
+        }
+    }
+
+    private fun isListenPromptText(text: CharSequence): Boolean {
+        val s = text.toString()
+        return s.contains("免费听歌权益") ||
+            s.contains("剩余免费听歌时长") ||
+            s.contains("赚更多时间")
     }
 
     /**
@@ -135,7 +256,7 @@ class PlayerPromoFeature(
      * **只动渲染，不动状态**：计时与免费听额度由 `RewardAdFreeListenTimeManager`
      * 独立维护，隐藏这些 View 既不缩短可听时长，也不改变播放状态。
      */
-    private fun installFreeModePendant(ctx: FeatureContext) {
+    private fun installPendantOuterBind(ctx: FeatureContext) {
         val hookId = "vip.ui.playerPendant"
         val widget = ctx.resolver.findClass(KugouTargets.PlayerPromo.PLAYER_PENDANT)
         val bind = widget?.let {
@@ -167,15 +288,16 @@ class PlayerPromoFeature(
             }
             result
         }
+    }
 
+    private fun installPendantInnerAndTouch(ctx: FeatureContext) {
         installPendantInnerVisibility(ctx)
 
-        // 拖动：x0() 给整个外壳装 OnTouchListener，挂件因此能被拖着走。
-        // 清掉它，并同时撤掉所有点击监听，避免外壳"看不见但能点"。
-        val touch = ctx.resolver.findExactVoid(
-            widget,
-            KugouTargets.PlayerPromo.PLAYER_PENDANT_TOUCH_METHOD
-        )
+        val widget = ctx.resolver.findClass(KugouTargets.PlayerPromo.PLAYER_PENDANT) ?: return
+        val hookId = "vip.ui.playerPendant"
+        val touch = ctx.symbols.pendantTouchMethod?.resolve(ctx.resolver) ?: if (ctx.isAuditedVersion) {
+            ctx.resolver.findExactVoid(widget, KugouTargets.PlayerPromo.PLAYER_PENDANT_TOUCH_METHOD)
+        } else null
         ctx.hooks.install("$hookId.touch", touch, requireVoid = true) { chain ->
             chain.proceed()
             runCatching {
@@ -188,7 +310,6 @@ class PlayerPromoFeature(
             null
         }
 
-        // 兜底：外壳自身的触摸入口也拦掉。
         val intercept = ctx.resolver.findExactMethod(
             widget,
             java.lang.Boolean.TYPE,
@@ -275,7 +396,11 @@ class PlayerPromoFeature(
 
         val bind = ctx.resolver.findExactVoid(
             delegate,
-            KugouTargets.PlayerPromo.LISTEN_PROMPT_BIND_METHOD,
+            if (ctx.isAuditedVersion) {
+                KugouTargets.PlayerPromo.LISTEN_PROMPT_BIND_METHOD
+            } else {
+                KugouTargets.V20889.LISTEN_PROMPT_BIND_METHOD
+            },
             View::class.java
         )
         ctx.hooks.install("$hookId.bind", bind, requireVoid = true) { chain ->
@@ -284,7 +409,15 @@ class PlayerPromoFeature(
             result
         }
 
-        val show = ctx.resolver.findExactVoid(delegate, KugouTargets.PlayerPromo.LISTEN_PROMPT_SHOW_METHOD)
+        val show = ctx.symbols.listenPromptShowMethod?.resolve(ctx.resolver)
+            ?: ctx.resolver.findExactVoid(
+                delegate,
+                if (ctx.isAuditedVersion) {
+                    KugouTargets.PlayerPromo.LISTEN_PROMPT_SHOW_METHOD
+                } else {
+                    KugouTargets.V20889.LISTEN_PROMPT_SHOW_METHOD
+                }
+            )
         ctx.hooks.install("$hookId.show", show, requireVoid = true) { chain ->
             val result = chain.proceed()
             hideBound(chain.thisObject)
@@ -329,31 +462,50 @@ class PlayerPromoFeature(
     private fun installFeeBanner(ctx: FeatureContext) {
         val hookId = "vip.ui.feeBanner"
         val delegate = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_STRENGTHEN_DELEGATE)
-        val model = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_STRENGTHEN_MODEL)
-        val method = if (delegate != null && model != null) {
-            ctx.resolver.findExactMethod(
-                delegate,
-                Boolean::class.javaPrimitiveType!!,
-                KugouTargets.PlayerPromo.FEE_STRENGTHEN_BIND_METHOD,
-                model,
-                Boolean::class.javaPrimitiveType!!,
-                Boolean::class.javaPrimitiveType!!
-            )
+        val method = delegate?.let {
+            ctx.resolver.findUniqueMethod(it) { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.returnType == Boolean::class.javaPrimitiveType &&
+                    m.parameterCount == 3 &&
+                    m.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                    m.parameterTypes[2] == Boolean::class.javaPrimitiveType
+            }
+        }
+        val barViewType = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_STRENGTHEN_BAR_VIEW)
+        val slot = (if (delegate != null && barViewType != null) {
+            ctx.resolver.findUniqueFieldByType(delegate, barViewType)
+        } else null) ?: if (ctx.isAuditedVersion && delegate != null) {
+            ctx.resolver.findDeclaredField(delegate, KugouTargets.PlayerPromo.FEE_STRENGTHEN_SLOT_FIELD)
+                ?.takeIf { ViewGroup::class.java.isAssignableFrom(it.type) }
         } else null
-        val slot = delegate?.let {
-            ctx.resolver.findDeclaredField(it, KugouTargets.PlayerPromo.FEE_STRENGTHEN_SLOT_FIELD)
-        }?.takeIf { ViewGroup::class.java.isAssignableFrom(it.type) }
-        if (slot == null) {
-            ctx.hooks.reportLoss(hookId, "fee banner root not found")
+
+        val marqueeType = ctx.resolver.findClass(KugouTargets.PlayerPromo.MARQUEE_TEXT_VIEW)
+        val copyField = if (delegate != null && marqueeType != null) {
+            ctx.resolver.findUniqueFieldByType(delegate, marqueeType)
+        } else null
+
+        if (slot == null || method == null || (copyField == null && !ctx.isAuditedVersion)) {
+            ctx.hooks.reportLoss(hookId, "fee banner method or view fields not found")
             return
         }
+        guard.ensureInstalled(ctx)
+
         ctx.hooks.install(hookId, method) { chain ->
             val result = chain.proceed()
-            val view = (slot.get(chain.thisObject) as? ViewGroup)
-                ?.takeIf { it.id == KugouTargets.PlayerPromo.FEE_BANNER_ID }
+            val self = chain.thisObject
+            val view = (slot.get(self) as? ViewGroup)?.takeIf {
+                !ctx.isAuditedVersion || it.id == KugouTargets.PlayerPromo.FEE_BANNER_ID
+            }
             if (result == true && view != null) {
-                guard.markFeeBanner(view) { feeBannerKind(it) != null }
-                val kind = feeBannerKind(view)
+                val readText: (View) -> String = { banner ->
+                    val tv = (copyField?.get(self) as? TextView)
+                        ?: if (ctx.isAuditedVersion) {
+                            banner.findViewById<TextView>(KugouTargets.PlayerPromo.FEE_BANNER_COPY_ID)
+                        } else null
+                    tv?.text?.toString().orEmpty()
+                }
+                guard.markFeeBanner(view) { feeBannerKind(readText(it)) != null }
+                val kind = feeBannerKind(readText(view))
                 if (kind != null) {
                     view.visibility = View.GONE
                     val seen = if (kind == FeeBannerKind.CARRIER) seenCarrierBanner else seenVipSongCount
@@ -366,21 +518,23 @@ class PlayerPromoFeature(
 
     private fun installSpecialHeaderAd(ctx: FeatureContext) {
         val hookId = "vip.ui.specialHeaderAd"
-        val manager = ctx.resolver.findClass(KugouTargets.PlayerPromo.SPECIAL_HEADER_MANAGER)
-        val method = manager?.let {
-            ctx.resolver.findExactMethod(
-                it,
-                Boolean::class.javaPrimitiveType!!,
-                KugouTargets.PlayerPromo.SPECIAL_HEADER_CLOSE_FLAG
-            )
-        }
+        val resolved = ctx.symbols.specialHeaderCloseMethod?.resolve(ctx.resolver)
+        val method = resolved ?: if (ctx.isAuditedVersion) {
+            ctx.resolver.findClass(KugouTargets.PlayerPromo.SPECIAL_HEADER_MANAGER)?.let { manager ->
+                ctx.resolver.findExactMethod(
+                    manager,
+                    Boolean::class.javaPrimitiveType!!,
+                    KugouTargets.PlayerPromo.SPECIAL_HEADER_CLOSE_FLAG
+                )
+            }
+        } else null
         if (method == null) {
-            ctx.hooks.reportLoss(hookId, "SpecialHeaderAdManager#f not found")
+            ctx.hooks.reportLoss(hookId, "SpecialHeaderAdManager close flag method not found")
             return
         }
         ctx.hooks.install(hookId, method) { _ ->
             if (seenSpecialHeaderAd.compareAndSet(false, true)) {
-                ctx.log.info("suppressed special page header ad (SpecialHeaderAdManager#f -> true)")
+                ctx.log.info("suppressed special page header ad (SpecialHeaderAdManager#${method.name} -> true)")
             }
             true
         }
@@ -388,17 +542,21 @@ class PlayerPromoFeature(
 
     private fun installBluetoothPromo(ctx: FeatureContext) {
         val hookId = "vip.ui.bluetoothPromo"
-        val mgr = ctx.resolver.findClass(KugouTargets.PlayerPromo.BT_AGGREGATION_MGR)
-        val method = mgr?.let {
-            ctx.resolver.findExactVoid(it, KugouTargets.PlayerPromo.BT_PROMO_METHOD, String::class.java)
-        }
+        val resolved = ctx.symbols.bluetoothPromoMethod?.resolve(ctx.resolver)
+        val method = resolved ?: if (ctx.isAuditedVersion) {
+            ctx.resolver.findClass(KugouTargets.PlayerPromo.BT_AGGREGATION_MGR)?.let { mgr ->
+                ctx.resolver.findExactVoid(mgr, KugouTargets.PlayerPromo.BT_PROMO_METHOD, String::class.java)
+            }
+        } else null
         if (method == null) {
-            ctx.hooks.reportLoss(hookId, "SoundEffectAndIotDialogAggregationMgr#J not found")
+            ctx.hooks.reportLoss(hookId, "SoundEffectAndIotDialogAggregationMgr promo method not found")
             return
         }
         ctx.hooks.install(hookId, method, requireVoid = true) { chain ->
             if (seenBluetoothPromo.compareAndSet(false, true)) {
-                ctx.log.info("suppressed bluetooth promotion dialog (Mgr#J -> return, device=[${chain.args.getOrNull(0)}])")
+                ctx.log.info(
+                    "suppressed bluetooth promotion dialog (Mgr#${method.name} -> return, device=[${chain.args.getOrNull(0)}])"
+                )
             }
             null
         }
@@ -430,13 +588,28 @@ class PlayerPromoFeature(
 
     private fun installPlaybarTrialLabel(ctx: FeatureContext) {
         val hookId = "vip.ui.playbarTrialLabel"
-        val owner = ctx.resolver.findClass(KugouTargets.PlayerPromo.PLAYBAR_OWNER)
+        val ownerName = if (ctx.isAuditedVersion) {
+            KugouTargets.PlayerPromo.PLAYBAR_OWNER
+        } else {
+            KugouTargets.V20889.PLAYBAR_OWNER
+        }
+        val methodName = if (ctx.isAuditedVersion) {
+            KugouTargets.PlayerPromo.PLAYBAR_TRIAL_METHOD
+        } else {
+            KugouTargets.V20889.PLAYBAR_TRIAL_METHOD
+        }
+        val labelId = if (ctx.isAuditedVersion) {
+            KugouTargets.PlayerPromo.PLAYBAR_TRIAL_LABEL_ID
+        } else {
+            KugouTargets.V20889.PLAYBAR_TRIAL_LABEL_ID
+        }
+        val owner = ctx.resolver.findClass(ownerName)
         val long = Long::class.javaPrimitiveType!!
         val method = owner?.let {
             ctx.resolver.findExactMethod(
                 it,
                 Boolean::class.javaPrimitiveType!!,
-                KugouTargets.PlayerPromo.PLAYBAR_TRIAL_METHOD,
+                methodName,
                 long,
                 long,
                 long
@@ -445,15 +618,22 @@ class PlayerPromoFeature(
         val slot = owner?.let {
             ctx.resolver.findDeclaredField(it, KugouTargets.PlayerPromo.PLAYBAR_TRIAL_FIELD)
         }?.takeIf { TextView::class.java.isAssignableFrom(it.type) }
-        if (slot == null) {
+        if (owner == null || method == null || slot == null) {
             ctx.hooks.reportLoss(hookId, "playbar trial label not found")
             return
         }
         ctx.hooks.install(hookId, method) { chain ->
             val result = chain.proceed()
-            val view = (slot.get(chain.thisObject) as? TextView)
-                ?.takeIf { it.id == KugouTargets.PlayerPromo.PLAYBAR_TRIAL_LABEL_ID }
-            guard.hideOnce(view, seenTrialLabel, "playbar trial label", ctx.log)
+            val label = slot.get(chain.thisObject) as? TextView
+            val text = label?.text?.toString().orEmpty()
+            // id 逐版本漂移，文案是这条专用标签的稳定特征，两者任一命中即认。
+            val isTrialLabel = label != null && (
+                label.id == labelId ||
+                    text.contains("剩余免费听歌时长") ||
+                    text.contains("续时长") ||
+                    text.contains("免费听歌权益")
+                )
+            guard.hideOnce(if (isTrialLabel) label else null, seenTrialLabel, "playbar trial label", ctx.log)
             result
         }
     }
@@ -461,31 +641,34 @@ class PlayerPromoFeature(
     private fun installPlaybackPurchasePrompt(ctx: FeatureContext) {
         val hookId = "vip.ui.playbackPurchasePrompt"
         val utils = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_UTILS)
-        val runner = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_RUNNER)
+        val runnerName = ctx.symbols.feeFrontRunnerClass
+            ?: if (ctx.isAuditedVersion) KugouTargets.PlayerPromo.FEE_FRONT_RUNNER else null
+        val runner = runnerName?.let { ctx.resolver.findClass(it) }
         val cart = ctx.resolver.findClass(KugouTargets.PlayerPromo.SHOPPING_CART)
-        val policy = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_POLICY)
         val entity = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_ENTITY)
         val options = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_OPTIONS)
-        val target = runner?.let {
-            ctx.resolver.findDeclaredField(it, KugouTargets.PlayerPromo.FEE_FRONT_TARGET_FIELD)
-        }?.takeIf { it.type == String::class.java }
+        val target = runner?.let { r ->
+            ctx.resolver.findDeclaredField(r, KugouTargets.PlayerPromo.FEE_FRONT_TARGET_FIELD)
+                ?.takeIf { it.type == String::class.java }
+                ?: r.declaredFields.firstOrNull {
+                    !Modifier.isStatic(it.modifiers) && it.type == String::class.java
+                }?.also { it.isAccessible = true }
+        }
         val run = runner?.let { ctx.resolver.findExactVoid(it, "run") }
-        if (utils == null || cart == null || policy == null || entity == null || options == null ||
+        if (utils == null || cart == null || entity == null || options == null ||
             target == null || run == null
         ) {
             ctx.hooks.reportLoss(hookId, "playback popup presentation not found")
             return
         }
 
-        val capture = ctx.resolver.findExactMethod(
-            utils,
-            Boolean::class.javaPrimitiveType!!,
-            KugouTargets.PlayerPromo.FEE_FRONT_ORIGIN_METHOD,
-            cart,
-            policy,
-            entity,
-            options
-        )
+        val capture = ctx.resolver.findUniqueMethod(utils) { m ->
+            m.returnType == Boolean::class.javaPrimitiveType &&
+                m.parameterCount == 4 &&
+                m.parameterTypes[0] == cart &&
+                m.parameterTypes[2] == entity &&
+                m.parameterTypes[3] == options
+        }
         ctx.hooks.install("$hookId.origin", capture) { chain -> chain.proceed() }
 
         ctx.hooks.install(hookId, run, requireVoid = true) { chain ->
@@ -504,9 +687,7 @@ class PlayerPromoFeature(
 
     private enum class FeeBannerKind { CARRIER, VIP_SONG_COUNT }
 
-    private fun feeBannerKind(view: View): FeeBannerKind? {
-        val text = view.findViewById<TextView>(KugouTargets.PlayerPromo.FEE_BANNER_COPY_ID)
-            ?.text?.toString().orEmpty()
+    private fun feeBannerKind(text: String): FeeBannerKind? {
         return when {
             isCarrierPromo(text) -> FeeBannerKind.CARRIER
             VIP_SONG_COUNT.containsMatchIn(text) -> FeeBannerKind.VIP_SONG_COUNT
@@ -521,6 +702,7 @@ class PlayerPromoFeature(
     private companion object {
         /** 防重入：置 GONE 会再次进入被 hook 的 `setVisibility`。 */
         val PENDANT_GUARD = ThreadLocal<Unit>()
+        val PENDANT_OUTER_GUARD = ThreadLocal<Unit>()
 
         val VIP_SONG_COUNT = Regex(
             "含\\s*\\d+\\s*首\\s*(?:VIP|会员)歌曲[，,]\\s*(?:开通?会员享(?:全曲|完整版)|看广告可免费听)",

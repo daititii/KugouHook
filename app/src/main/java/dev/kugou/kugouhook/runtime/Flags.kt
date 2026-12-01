@@ -83,10 +83,18 @@ class Flags(hostDataDir: String?) {
         /** 逗号分隔的 hook id 黑名单，用于真机上逐条关掉某几个 hook 做二分排查。 */
         const val HOOKS_OFF = "hooks.off"
 
+        /** DexKit 跨版本语义扫描开关，默认开启；设为 0 可关闭 native 扫描仅保留纯反射规则。 */
+        const val DEXKIT_SCAN = "dexkit.scan"
+
+        /** 设为 1 强制忽略符号缓存重新扫描（排查用）。 */
+        const val DEXKIT_RESCAN = "dexkit.rescan"
+
         private val defaults = mapOf(
             UI_PROBE to false,
             REWARD_PROBE to false,
-            REWARD_AUTO_CLAIM to false
+            REWARD_AUTO_CLAIM to false,
+            DEXKIT_SCAN to true,
+            DEXKIT_RESCAN to false
         )
     }
 }

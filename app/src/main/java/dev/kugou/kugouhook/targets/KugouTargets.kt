@@ -20,6 +20,12 @@ object KugouTargets {
         const val AD_CLASS_MARK = "AdBean"
         const val MODULE_FIELD = "module"
 
+        const val BINDER_PACKAGE = "com.kugou.android.app.newtingtab.binder"
+        const val LOAD_GDT_AD_CALLBACK =
+            "com.kugou.android.app.tabting.x.manager.TingTabAdBannerManager\$LoadGdtAdCallback"
+        const val INNER_AD_LOAD_FINISH_CALLBACK =
+            "com.kugou.android.app.tabting.x.recall.helper.KG11InnerAdCardManager\$InnerAdLoadFinishCallback"
+
         val INNER_AD_BINDERS = listOf(
             "com.kugou.android.app.newtingtab.binder.c",
             "com.kugou.android.app.newtingtab.binder.d",
@@ -30,6 +36,7 @@ object KugouTargets {
 
     object MineBanner {
         const val DELEGATE = "com.kugou.android.ads.mine.dynamicbannerad.MineAdBannerMainDelegate"
+        const val AD_ENTITY = "com.kugou.android.ads.entity.MineTopBannerEntity\$Data\$Ad"
         const val GET_AD_METHOD = "i"
         const val SET_AD_METHOD = "i0"
     }
@@ -37,6 +44,10 @@ object KugouTargets {
     object Splash {
         const val LISTENER =
             "com.tencentmusic.ad.integration.operationsplash.operationSplash.controller.TMEOperSplashAdListener"
+        const val BASE_SPLASH_UNIT_AGENT = "com.kugou.android.app.splash.ark.BaseSplashUnitAgent"
+        const val NAME_SPLASH_LISTENER = "com.kugou.android.app.boot.gdt.NameTMEOperSplashListener"
+        const val KG_INNER_SPLASH_ANCHOR = "kgInnerSplash"
+
         // 20.6.4 的具体分发器把成功素材回调和 onNoAD 分发给同一批监听器。
         const val DISPATCHER = "ce.f"
         const val AD_ERROR = "com.tencentmusic.ad.integration.error.AdError"
@@ -56,6 +67,7 @@ object KugouTargets {
 
     object CommentAd {
         const val HOST = "com.kugou.android.app.player.comment.CommentADFragment"
+        const val NO_SHOW_AD_ANCHOR = "initDatas: no show ad:"
         const val ENTRY_METHOD = "ZT"
         val WRITERS = listOf(
             "cU" to "com.kugou.android.ads.model.bean.a\$b",
@@ -68,6 +80,8 @@ object KugouTargets {
         const val PLAY_CARD = "com.kugou.android.ads.model.bean.PlayerIpAdResult\$PlayerCard"
         const val PLAY_CARD_GET_ADS = "getAds"
         const val TOP_BUBBLE_GETTER = "getPlay_top_bubble"
+        const val CONTROLLER = "com.kugou.android.app.player.domain.ad.PlayerADController"
+        const val AD_BEAN_V3 = "com.kugou.android.app.player.domain.ad.entity.PlayerAdEntity\$ADBeanV3"
         const val LIVE_CONTROLLER = "com.kugou.android.app.player.domain.ad.PlayerADController\$i"
         const val LIVE_CALLBACK_METHOD = "b"
         const val VOID_CLASS_NAME = "java.lang.Void"
@@ -102,6 +116,7 @@ object KugouTargets {
 
         const val HOME_MSTC_HELPER = "com.kugou.android.ads.homeicon.HomeMstcIconHelper"
         const val HOME_MSTC_REQUEST_METHOD = "l"
+        const val MSTC_REQUEST_ANCHOR = "发起网赚icon请求"
     }
 
     object MinePromo {
@@ -145,6 +160,8 @@ object KugouTargets {
          */
         const val DRESS_EXPIRE_MANAGER = "com.kugou.framework.musicfees.dress.j"
         const val DRESS_OP_IMAGE_GETTER = "t"
+        const val DRESS_EXPIRE_PREFS = "com.kugou.framework.musicfees.dress.DressExpirePrefs"
+        const val DRESS_OP_IMAGE_KEY = "op_image_url"
     }
 
     object PlayerPromo {
@@ -158,6 +175,9 @@ object KugouTargets {
 
         const val FEE_STRENGTHEN_DELEGATE =
             "com.kugou.framework.musicfees.feestrengthen.FeeStrengthenBarDelegate"
+        const val FEE_STRENGTHEN_BAR_VIEW =
+            "com.kugou.framework.musicfees.feestrengthen.FeeStrengthenBarView"
+        const val MARQUEE_TEXT_VIEW = "com.kugou.common.widget.MarqueeTextView"
         const val FEE_STRENGTHEN_MODEL = "fe5.a"
         const val FEE_STRENGTHEN_BIND_METHOD = "n0"
         const val FEE_STRENGTHEN_SLOT_FIELD = "d"
@@ -167,11 +187,13 @@ object KugouTargets {
         const val SPECIAL_HEADER_MANAGER =
             "com.kugou.android.netmusic.bills.special.superior.manager.SpecialHeaderAdManager"
         const val SPECIAL_HEADER_CLOSE_FLAG = "f"
+        const val SPECIAL_HEADER_CLOSE_KEY = "key_special_ad_close"
 
         /** 蓝牙 A2DP 连接后统一聚合弹窗的管理者。 */
         const val BT_AGGREGATION_MGR =
             "com.kugou.android.app.eq.userattraction.SoundEffectAndIotDialogAggregationMgr"
         const val BT_PROMO_METHOD = "J"
+        const val BT_REQUEST_ANCHOR = "requestDialogFromBluetooth deviceName="
 
         const val QUEUE_LAYOUT = "com.kugou.android.app.player.domain.queue.QueueListSlidingLayout"
         const val QUEUE_BANNER_FIELD = "e0"
@@ -259,11 +281,13 @@ object KugouTargets {
         const val LISTEN_PROMPT_SHOW_METHOD = "w1"
         const val LISTEN_PROMPT_ROOT_FIELD = "c"
 
+        const val FEE_FRONT_PACKAGE = "com.kugou.framework.musicfees.feefront"
         const val FEE_FRONT_UTILS =
             "com.kugou.framework.musicfees.feefront.FeeFrontInterceptDialogUtils"
         const val FEE_FRONT_RUNNER = "$FEE_FRONT_UTILS\$a"
         const val FEE_FRONT_TARGET_FIELD = "d"
         const val FEE_FRONT_ORIGIN_METHOD = "V"
+        const val FEE_FRONT_START_VIP_ACTION = "com.kugou.android.start_vip"
         const val SHOPPING_CART = "com.kugou.common.musicfees.framework.IShoppingCart"
         const val FEE_FRONT_POLICY = "qg3.i"
         const val FEE_FRONT_ENTITY =
@@ -287,6 +311,54 @@ object KugouTargets {
         const val REWARD_API_CLASS = "we5.i"
         const val QUALIFICATION_METHOD = "n"
         const val SUBMIT_REWARD_METHOD = "k"
+    }
+
+    /**
+     * 20.8.8（versionCode 20889）的逐版本常量。
+     *
+     * 只放**天生逐版本漂移**的东西：资源 id，以及已用 rust_ASC 实测确认改名的方法/类。
+     * hook 点本身优先走 DexKit 语义锚点（字符串/结构），这里只做兜底与 id 取值；
+     * 下一版如果这些名字又变，只需再补一个同形状的 object，不必改动 Feature 逻辑。
+     */
+    object V20889 {
+        const val VERSION_CODE = 20889L
+
+        /** 播放页底部「免 … 续时长」标签（20.6.4: `playbar.e1` / `v(JJJ)Z` / id 0x7f0acb8e）。 */
+        const val PLAYBAR_OWNER = "com.kugou.android.app.playbar.f1"
+        const val PLAYBAR_TRIAL_METHOD = "y"
+        const val PLAYBAR_TRIAL_LABEL_ID = 0x7f0ad1ca // id/h2q1
+
+        /** 播放队列的会员推广横幅（20.6.4 更新入口 `I0(Z)`，20.8.8 语义换到 `K0(Z)`）。 */
+        const val QUEUE_UPDATE_METHOD = "K0"
+        const val QUEUE_VIP_BANNER_ID = 0x7f0ab42e // id/eac0
+
+        /** 迷你条上方提示条（20.6.4: 绑定 `m0(View)`、显示 `w1()`；20.8.8 变成 `w0` / `Q1`）。 */
+        const val LISTEN_PROMPT_BIND_METHOD = "w0"
+        const val LISTEN_PROMPT_SHOW_METHOD = "Q1"
+
+        /** 推荐页快捷入口 VIP 角标（20.6.4 id/s69；20.8.8 id/sds，铭牌槽位里的第一张 PlateImageView）。 */
+        const val HOME_VIP_BADGE_ID = 0x7f0a5d76
+
+        /** 推荐页快捷入口下方运营推广槽位（id/i9d0）。 */
+        const val HOME_OPERATION_AD_ID = 0x7f0adf67
+
+        /**
+         * 「我的」页头部徽章代理（20.6.4 是 `us.td`）。
+         * 绑定方法的签名结构两版一致：`void(View root, UserInfoHelper, <lifecycle>)`。
+         */
+        const val MINE_BADGE_DELEGATE = "lv.eg"
+
+        /** 「我的」页头部控件 id（同批资源 id 被新旧两套 tile 布局共用）。 */
+        const val MINE_VIP_BADGE_ID = 0x7f0a55f7 // id/qzx
+        const val MINE_VIP_CONTAINER_ID = 0x7f0a55f8 // id/qzy
+        const val MINE_VIP_CARD_ID = 0x7f0ae263 // id/iip0
+        const val MINE_COIN_CARD_ID = 0x7f0adf77 // id/i9l0
+
+        /** 听书页角标（20.6.4 是 `hs.d` / `hs.c`）。 */
+        const val AUDIOBOOK_HOLDER = "yu.d"
+        const val AUDIOBOOK_MODEL = "yu.c"
+        const val AUDIOBOOK_BIND_METHOD = "C"
+        const val BOOK_VIP_CONTAINER_ID = 0x7f0adf8a // id/i9u1
     }
 
     object Probes {

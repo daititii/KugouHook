@@ -7,7 +7,7 @@ import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 歌曲评论页信息流广告拦截（`comment_flow`）：掐掉请求发起 `ZT()` 并兜底拦截写入 `cU`/`dU`。
+ * 歌曲评论页信息流广告拦截（`comment_flow`）：掐掉请求发起入口；已审计版本保留写入兜底。
  */
 class CommentAdFeature : Feature {
 
@@ -17,31 +17,31 @@ class CommentAdFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         installRequestGate(ctx)
-        installWriteGate(ctx)
+        if (ctx.isAuditedVersion) {
+            installWriteGate(ctx)
+        }
     }
 
     private fun installRequestGate(ctx: FeatureContext) {
         val hookId = "comment.flow.gate"
-        val host = ctx.resolver.findClass(KugouTargets.CommentAd.HOST)
-        if (host == null) {
-            ctx.hooks.reportLoss(hookId, "CommentADFragment not found")
-            return
-        }
+        val resolved = ctx.symbols.commentAdEntryMethod?.resolve(ctx.resolver)
+        val entry = resolved ?: if (ctx.isAuditedVersion) {
+            val host = ctx.resolver.findClass(KugouTargets.CommentAd.HOST)
+            host?.declaredMethods?.firstOrNull {
+                it.name == KugouTargets.CommentAd.ENTRY_METHOD &&
+                    it.parameterCount == 0 &&
+                    it.returnType == java.lang.Void.TYPE
+            }?.also { it.isAccessible = true }
+        } else null
 
-        val entry = host.declaredMethods.firstOrNull {
-            it.name == KugouTargets.CommentAd.ENTRY_METHOD &&
-                it.parameterCount == 0 &&
-                it.returnType == java.lang.Void.TYPE
-        }
         if (entry == null) {
-            ctx.hooks.reportLoss(hookId, "${KugouTargets.CommentAd.ENTRY_METHOD}() not found on ${host.simpleName}")
+            ctx.hooks.reportLoss(hookId, "CommentADFragment request gate not found")
             return
         }
-        entry.isAccessible = true
 
         ctx.hooks.install(hookId, entry, requireVoid = true) {
             if (seenGate.compareAndSet(false, true)) {
-                ctx.log.info("blocked comment flow ad (ZT -> no request)")
+                ctx.log.info("blocked comment flow ad (${entry.name} -> no request)")
             }
             null
         }

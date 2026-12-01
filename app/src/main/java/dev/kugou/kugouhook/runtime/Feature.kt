@@ -1,5 +1,7 @@
 package dev.kugou.kugouhook.runtime
 
+import dev.kugou.kugouhook.targets.ResolvedSymbols
+
 enum class FeatureCategory {
     CORE,
     PROBE
@@ -11,7 +13,8 @@ data class FeatureContext(
     val log: ModuleLog,
     val flags: Flags,
     val hostVersionCode: Long,
-    val isAuditedVersion: Boolean
+    val isAuditedVersion: Boolean,
+    val symbols: ResolvedSymbols
 )
 
 /**

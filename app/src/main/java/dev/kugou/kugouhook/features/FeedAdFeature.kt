@@ -7,6 +7,7 @@ import dev.kugou.kugouhook.runtime.ClassResolver
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.targets.KugouTargets
+import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -92,25 +93,35 @@ class FeedAdFeature : Feature {
     }
 
     private fun installInnerAdCardBlock(ctx: FeatureContext) {
+        val binders = ctx.symbols.innerAdBinderClasses.ifEmpty {
+            if (ctx.isAuditedVersion) KugouTargets.FeedAd.INNER_AD_BINDERS else emptyList()
+        }
+        if (binders.isEmpty()) {
+            ctx.hooks.reportLoss("ad.innerCard.block", "no inner ad binder resolved")
+            return
+        }
+
         var installed = 0
-        for (binderName in KugouTargets.FeedAd.INNER_AD_BINDERS) {
+        for (binderName in binders) {
             val binder = ctx.resolver.findClass(binderName) ?: run {
                 ctx.hooks.reportLoss("ad.innerCard.block[$binderName]", "binder missing")
                 continue
             }
             val tag = binderName.substringAfterLast('.')
 
-            val create = binder.declaredMethods.firstOrNull {
-                it.name == KugouTargets.FeedAd.BINDER_CREATE_METHOD &&
+            val create = ctx.resolver.findUniqueMethod(binder) {
+                !Modifier.isStatic(it.modifiers) &&
+                    Modifier.isPublic(it.modifiers) &&
+                    !it.isBridge &&
+                    !it.isSynthetic &&
                     it.parameterTypes.size == 2 &&
                     it.parameterTypes[0] == LayoutInflater::class.java &&
                     it.parameterTypes[1] == ViewGroup::class.java
             }
             if (create == null) {
-                ctx.hooks.reportLoss("ad.innerCard.create.$tag", "h0(LayoutInflater, ViewGroup) not found")
+                ctx.hooks.reportLoss("ad.innerCard.create.$tag", "create(LayoutInflater, ViewGroup) not found")
                 continue
             }
-            create.isAccessible = true
             val seen = AtomicBoolean()
             ctx.hooks.install("ad.innerCard.create.$tag", create) { chain ->
                 val holder = chain.proceed()
@@ -119,14 +130,20 @@ class FeedAdFeature : Feature {
             }
             installed++
 
-            val bind = binder.declaredMethods.firstOrNull {
-                it.name == KugouTargets.FeedAd.BINDER_BIND_METHOD && it.parameterTypes.size == 2
+            val holderType = create.returnType
+            val bind = ctx.resolver.findUniqueMethod(binder) {
+                !Modifier.isStatic(it.modifiers) &&
+                    Modifier.isPublic(it.modifiers) &&
+                    !it.isBridge &&
+                    !it.isSynthetic &&
+                    it.returnType == Void.TYPE &&
+                    it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0].isAssignableFrom(holderType)
             }
             if (bind == null) {
-                ctx.hooks.reportLoss("ad.innerCard.bind.$tag", "g0(holder, bean) not found")
+                ctx.hooks.reportLoss("ad.innerCard.bind.$tag", "bind(holder, bean) not found")
                 continue
             }
-            bind.isAccessible = true
             ctx.hooks.install("ad.innerCard.bind.$tag", bind, requireVoid = true) { chain ->
                 val result = chain.proceed()
                 collapse(chain.args.getOrNull(0), null, null, ctx)

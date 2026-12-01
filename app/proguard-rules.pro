@@ -43,7 +43,12 @@
     <fields>;
 }
 
-# ── 5. 通用 ───────────────────────────────────────────────────────────────────
+# ── 5. DexKit ─────────────────────────────────────────────────────────────────
+# DexKit 通过 JNI 调用 libdexkit.so，bridge 与查询/模型类必须保留。
+-dontwarn org.luckypray.dexkit.**
+-keep class org.luckypray.dexkit.** { *; }
+
+# ── 6. 通用 ───────────────────────────────────────────────────────────────────
 # 保留行号，便于实机异常栈定位（对体积影响极小）。
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

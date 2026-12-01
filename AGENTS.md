@@ -23,7 +23,61 @@ LSPosed 模块，目标进程 `com.kugou.android` 主进程。做**界面层**�
 本机内存 16 GB。**JADX 已弃用**，反编译一律走 rust_ASC（见下文），不再有"跑后台任务前
 先关图形界面"这类约束。
 
-### 构建命令要重定向输出，别让它刷屏
+### adb 会挂住：先自己起 daemon，且永远带 timeout
+
+MSYS Bash 下 adb 阻塞过很多次，看起来像设备掉线或命令有问题，实际分三类原因，
+处理方式不同。
+
+**一是 daemon 冷启动抢走了调用方的管道。** `adb` 客户端第一次运行会拉起 server，
+daemon 继承当前 shell 的 stdin/stdout/stderr 并长期持有。当这些描述符指向管道
+（工具捕获输出时正是如此）时，命令会等输出结束才返回——看起来就是死锁。
+
+先自己把 daemon 起好，并且别让它继承任何句柄：
+
+```bash
+setsid adb start-server </dev/null >/dev/null 2>&1 &
+```
+
+之后每条 `adb` 都连已存在的 server，不会再触发这个问题。
+
+**二是 `logcat` 本身不会退出。** 对它用 `timeout` 只是把等待换了个地方，应该丢后台写文件：
+
+```bash
+cd /g/hook_test/_artifacts && adb -s 1b862d7c logcat -v threadtime > capture.log 2>&1
+```
+
+跑完用 `job_output` 取、`job_kill` 停。
+
+**三是单纯的慢或卡死。** 一律加超时，让它明确失败而不是干等：
+
+```bash
+timeout 15 adb -s 1b862d7c shell 'dumpsys activity activities | grep topResumed'
+```
+
+`screencap`、`uiautomator dump`、`logcat -d` 建议全部套 `timeout`。
+
+#### 但 `uiautomator dump` 的失败**不是**这三条能解决的
+
+它经常直接失败而不是阻塞：
+
+```
+ERROR: could not get idle state.
+```
+
+产物是 48 字节的空壳 `ui.xml`。播放页有动画时几乎稳定复现。根因没查实
+（怀疑是 `com.kugou.snow.LooperThreadThief.snowLoop` 抢主 Looper 导致 "idle" 永不达成，
+未验证），所以不要指望靠重试解决。
+
+界面卡在动画上时，换用下面这几条路，这轮定位四条规则主要靠它们：
+
+| 目标 | 手段 |
+|---|---|
+| 谁写了某段文字 / 谁改了可见性 | 加探针 hook `TextView#setText`、`setVisibility`，**按控件 ID 或文案前缀过滤**后打调用栈 |
+| 某个类怎么组织、字段叫什么 | `rust_ASC getclass` 直接反编译，比 dump 快也更准 |
+| 只想看界面长什么样 | `screencap` 存 png，再用 PIL 裁剪放大 |
+
+`uiautomator dump` 能用的场景（静态页）当然还是用它，快；只是不要把它当成唯一手段，
+更不要因为 dump 失败就断定"这个控件不存在"——它经常只是没抓到。
 
 `gradlew.bat` 在 MSYS Bash 下直接把 stdout 接到终端时，**构建其实已经完成、daemon 也已
 返回 `Success`，但客户端进程迟迟不退出**，看起来像卡死。判断依据是 daemon 日志

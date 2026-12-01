@@ -9,6 +9,7 @@ import dev.kugou.kugouhook.runtime.HookManager
 import dev.kugou.kugouhook.runtime.ModuleLog
 import dev.kugou.kugouhook.runtime.ModuleMeta
 import dev.kugou.kugouhook.targets.KugouTargets
+import dev.kugou.kugouhook.targets.SymbolResolver
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
@@ -74,10 +75,11 @@ class KugouModule : XposedModule() {
 
         val versionCode = readVersionCode(param)
         val isAudited = versionCode == AUDITED_VERSION_CODE
-        if (isAudited) {
-            log.info("host versionCode=$versionCode matches the audited build")
-        } else {
-            log.warn(
+        when {
+            isAudited -> log.info("host versionCode=$versionCode matches the audited build")
+            versionCode == KugouTargets.V20889.VERSION_CODE ->
+                log.info("host versionCode=$versionCode matches supported profile (20.8.8)")
+            else -> log.warn(
                 "host versionCode=$versionCode != audited $AUDITED_VERSION_CODE; " +
                     "installing best-effort (per-hook degradation applies)"
             )
@@ -92,6 +94,16 @@ class KugouModule : XposedModule() {
         val flags = Flags(param.applicationInfo.dataDir)
         log.info("flags: ${flags.describe()}")
 
+        val symbols = SymbolResolver.resolve(
+            module = this,
+            hostApkPath = param.applicationInfo.sourceDir,
+            hostDataDir = param.applicationInfo.dataDir,
+            hostVersionCode = versionCode,
+            flags = flags,
+            log = log
+        )
+        log.info("symbols: ${symbols.summary()}")
+
         val hm = HookManager(this, log, auditHits = audit, disabledIds = flags.list(Flags.HOOKS_OFF))
         hookManager = hm
 
@@ -101,7 +113,8 @@ class KugouModule : XposedModule() {
             log = log,
             flags = flags,
             hostVersionCode = versionCode,
-            isAuditedVersion = isAudited
+            isAuditedVersion = isAudited,
+            symbols = symbols
         )
         FeatureRegistry.installAll(context)
         log.info("install summary: ${hm.summary()}")
