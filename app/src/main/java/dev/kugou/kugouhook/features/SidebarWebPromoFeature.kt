@@ -98,34 +98,70 @@ class SidebarWebPromoFeature : Feature {
         /**
          * 按文案找节点并隐藏。类名带哈希、会随发版变，文案不会。
          *
-         * - 「歌曲权益推荐」：藏这个 h3，以及紧跟其后的 `data-module="sound_quality_effect"`
-         *   （三行权益），前面的「歌曲回忆」标题与统计不受影响。
+         * - 「歌曲权益推荐」：标题（两个变体分别是 `h3.SongMemoryCard_sectionLabel` 与
+         *   `div.SongMemoryCard_heroTitle`，按组件名前缀一起选）+ 紧跟的
+         *   `data-module="sound_quality_effect"` 三行容器；前面的「歌曲回忆」标题与统计不受影响。
          * - 「1.5 倍加速」：从文案往上找最近的 `role="button"` 药丸整体隐藏。
+         * - 用户名那一行的 VIP 徽标：它是张图（`img[alt="VIP"]`，DOM 里没有文字），
+         *   按 CSS module 的组件名前缀 `UserListenCard_vipIconWrap` 选外层再隐藏；
+         *   只有哈希后缀会变，前缀是文件名派生出来的，跨版本稳定。
+         * - `SongMemoryCard` 的空壳：权益块清完后卡片只剩 18px 内边距，按整卡高度判断，
+         *   连 `[data-module="song_memory"]` 容器一起收掉（有「歌曲回忆」统计时高度够大，不触发）。
+         * - 「单曲购买 · 购买单曲，永久拥有 / 去购买」：在 `SingerMemoryCard` 里，藏它所在的 `section`。
          *
-         * React 会重新渲染，所以挂 `MutationObserver` 重复执行；跑满 60 次后自动断开，
-         * 避免在页面上长期留一个观察器。
+         * React 一次渲染会产生成百上千次 mutation，所以观察者必须**合并触发**；
+         * 早先版本按"跑满 60 次就断开"写，结果初始挂载就把次数烧穿，歌曲数据到达后
+         * 再渲染出来的区块没人管了（真机上就是这样复现的）。现在的做法：
+         * 观察者常驻 + 120ms 合并 + 前 60 秒每秒兜底轮询 + `pagehide` 时释放。
          */
         val HIDE_SCRIPT = """
             (function () {
               if (window.__kgSidebarPromo) { window.__kgSidebarPromo(); return 'refresh'; }
-              var ticks = 0;
+              var pending = false;
+              var stopped = false;
               var observer = null;
+              var timer = null;
               function hide() {
                 var i, all;
-                all = document.querySelectorAll('h3');
+                // 「歌曲权益推荐」标题：页面有两个变体，标签类型和类名都不一样——
+                // 有「歌曲回忆」时是 h3.SongMemoryCard_sectionLabel，只剩权益时是
+                // div.SongMemoryCard_heroTitle。按组件名前缀一起选，再用文本确认。
+                // 用 textContent 而不是 innerText：后者会强制 layout，这段每 120ms 跑一次。
+                all = document.querySelectorAll(
+                  '[class*="SongMemoryCard_heroTitle"],[class*="SongMemoryCard_sectionLabel"]');
                 for (i = 0; i < all.length; i++) {
-                  var label = (all[i].innerText || '').replace(/\s+/g, '');
-                  if (label !== '歌曲权益推荐') continue;
+                  if ((all[i].textContent || '').replace(/\s+/g, '') !== '歌曲权益推荐') continue;
                   all[i].style.display = 'none';
-                  var next = all[i].nextElementSibling;
-                  if (next && next.getAttribute && next.getAttribute('data-module') === 'sound_quality_effect') {
-                    next.style.display = 'none';
+                  var head = all[i].parentElement;
+                  if (head && (head.textContent || '').replace(/\s+/g, '') === '歌曲权益推荐') {
+                    head.style.display = 'none';
                   }
                 }
+                // 三行权益的容器本身带 data-module，直接按属性藏，不依赖它在 DOM 里的位置
+                all = document.querySelectorAll('[data-module="sound_quality_effect"]');
+                for (i = 0; i < all.length; i++) all[i].style.display = 'none';
+                // 用户名那一行的 VIP 徽标（图片，无文字）：CSS module 只哈希后缀，
+                // 组件名前缀 `UserListenCard_vipIconWrap` 是稳定的
+                all = document.querySelectorAll('[class*="UserListenCard_vipIconWrap"]');
+                for (i = 0; i < all.length; i++) all[i].style.display = 'none';
+                all = document.querySelectorAll('img[alt="VIP"]');
+                for (i = 0; i < all.length; i++) {
+                  var wrap = all[i], wg = 0, wrapped = false;
+                  while (wrap && wg < 4) {
+                    if (wrap.getAttribute && wrap.getAttribute('role') === 'button') {
+                      wrap.style.display = 'none';
+                      wrapped = true;
+                      break;
+                    }
+                    wrap = wrap.parentElement;
+                    wg++;
+                  }
+                  if (!wrapped) all[i].style.display = 'none';
+                }
+                // 「1.5 倍加速」药丸：文案定位 → 最近的 role=button（用 textContent，不触发布局）
                 all = document.querySelectorAll('span');
                 for (i = 0; i < all.length; i++) {
-                  var text = (all[i].innerText || '').replace(/\s+/g, '');
-                  if (text !== '1.5倍加速') continue;
+                  if ((all[i].textContent || '').replace(/\s+/g, '') !== '1.5倍加速') continue;
                   var node = all[i], guard = 0;
                   while (node && guard < 5) {
                     if (node.getAttribute && node.getAttribute('role') === 'button') { node.style.display = 'none'; break; }
@@ -133,15 +169,50 @@ class SidebarWebPromoFeature : Feature {
                     guard++;
                   }
                 }
-                ticks++;
-                if (ticks > 60 && observer) { observer.disconnect(); observer = null; }
+                // 权益块清完后，整张卡只剩一层 18px 空壳（只剩内边距），连容器一起收掉；
+                // 有「歌曲回忆」统计时卡高明显超过阈值，不会被误伤。
+                all = document.querySelectorAll('[data-module="song_memory"]');
+                for (i = 0; i < all.length; i++) {
+                  var memCard = all[i].querySelector('[class*="SongMemoryCard_card"]');
+                  if (!memCard) continue;
+                  if (memCard.getBoundingClientRect().height <= 24) all[i].style.display = 'none';
+                }
+                // 「单曲购买 · 购买单曲，永久拥有 / 去购买」：整段 section 藏掉
+                var wraps = document.querySelectorAll('[class*="SingerMemoryCard_wrap"]');
+                for (i = 0; i < wraps.length; i++) {
+                  var nodes = wraps[i].querySelectorAll('div,span,h1,h2,h3');
+                  for (var n2 = 0; n2 < nodes.length; n2++) {
+                    if ((nodes[n2].textContent || '').replace(/\s+/g, '') !== '单曲购买') continue;
+                    var section = nodes[n2].closest ? nodes[n2].closest('section') : null;
+                    (section || nodes[n2]).style.display = 'none';
+                    break;
+                  }
+                }
               }
-              window.__kgSidebarPromo = hide;
+              // React 一次渲染会产生成百上千次 mutation，必须合并，否则会把观察者烧穿
+              function schedule() {
+                if (pending || stopped) return;
+                pending = true;
+                setTimeout(function () { pending = false; if (!stopped) hide(); }, 120);
+              }
+              window.__kgSidebarPromo = schedule;
               hide();
               if (window.MutationObserver && document.documentElement) {
-                observer = new MutationObserver(hide);
+                observer = new MutationObserver(schedule);
                 observer.observe(document.documentElement, { childList: true, subtree: true });
               }
+              // 兜底：有些重渲染不触发 childList，前 60 秒每秒再兜一遍
+              var ticks = 0;
+              timer = setInterval(function () {
+                ticks++;
+                hide();
+                if (ticks >= 60) { clearInterval(timer); timer = null; }
+              }, 1000);
+              window.addEventListener('pagehide', function () {
+                stopped = true;
+                if (observer) { observer.disconnect(); observer = null; }
+                if (timer) { clearInterval(timer); timer = null; }
+              }, false);
               return 'installed';
             })()
         """.trimIndent()

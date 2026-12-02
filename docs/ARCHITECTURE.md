@@ -498,11 +498,21 @@ k0#o1(KGMusicWrapper)
 
 | 界面 | 隐藏范围 |
 |---|---|
-| 「歌曲权益推荐」三行 | 该 `h3` + 紧跟的 `data-module="sound_quality_effect"`，「歌曲回忆」标题与统计保留 |
-| 「1.5 倍加速」药丸 | 从文案向上找到最近的 `role="button"` 整体隐藏 |
+| 「歌曲权益推荐」标题 | 两个变体各一个类名前缀：`SongMemoryCard_sectionLabel`（有回忆统计时）/ `SongMemoryCard_heroTitle`（只剩权益时），再用文本确认 |
+| 权益三行 | `[data-module="sound_quality_effect"]` 整块（不依赖行数与顺序） |
+| 权益块空壳 | 清完后卡片只剩 18px 内边距，按整卡高度 ≤24px 判断，连 `[data-module="song_memory"]` 容器一起收 |
+| 「1.5 倍加速」药丸 | 文案定位 → 最近的 `role="button"`；另有 `[data-module="vip_growth"]` 兜底 |
+| 用户名旁 VIP 徽标 | 图片无文字：`[class*="UserListenCard_vipIconWrap"]` + `img[alt="VIP"]` |
+| 「单曲购买 / 去购买」 | 藏它所在的 `section`（`SingerMemoryCard` 内） |
 
-注入脚本自带 `MutationObserver`（跑满 60 次自动断开），兜住 React 的异步重渲染；
-同一页面重复注入靠 `window.__kgSidebarPromo` 去重。
+注入脚本的观察者**常驻但合并触发**（120ms），另有前 60 秒每秒兜底轮询，`pagehide` 时释放。
+早先写成"跑满 60 次就断开"，结果 React 初始挂载的 mutation 就把次数烧穿，
+歌曲数据到达后重渲染出来的区块没人管（真机复现）。同一页面重复注入靠 `window.__kgSidebarPromo` 去重。
+
+页面由服务端 `switchConfig` 的 21 个开关驱动，与本组规则直接相关的四个：
+`showSongBenefits`（权益块）、`showUserSpeedBtn`（加速药丸）、`showUserVip`（VIP 徽标）、
+`showSongMemoryBlock`（决定标题是 sectionLabel 还是 heroTitle 变体）。
+开关为 false 时对应 DOM 不存在，隐藏函数空转，不会误伤。
 
 **这类位置不能用 hook 解决**，也不能靠 `try_hide.js` 试验父节点——DOM 不在 View 树里。
 判断"是不是 H5"的办法：`dump_views -a text=<页面上的独有文案>` 命中 0，

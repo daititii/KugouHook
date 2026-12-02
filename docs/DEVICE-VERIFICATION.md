@@ -1039,3 +1039,38 @@ cleared singer page banner ads (com.kugou.android.netmusic.bills.singer.detail.u
 播放全部/关注、听众数、四个 tab 与歌曲列表均不受影响。
 
 **20.6.4 未上机**：三个类名与结构在两版一致，但设备未回退，只在 20.8.8 上验证过。
+
+### 补充：侧栏 H5 的变体与残留（同日第二次迭代）
+
+第一版规则上线后真机暴露三个问题，逐个修掉：
+
+1. **权益块整块又回来了。** 原因不是选择器错，而是注入脚本的
+   `MutationObserver` 写了"跑满 60 次就断开"——React 初始挂载产生的 mutation
+   就把这 60 次烧穿了，歌曲数据到达后重渲染出来的区块没有观察者在管。
+   改成：观察者常驻 + 120ms 合并触发 + 前 60 秒每秒兜底轮询 + `pagehide` 时释放。
+2. **标题在另一个变体里换成了 `div`。** 有「歌曲回忆」统计时标题是
+   `h3.SongMemoryCard_sectionLabel`；没有统计时整卡退回 `SongMemoryCard_noMemory`，
+   标题变成 `div.SongMemoryCard_heroTitle`。改成两个组件名前缀一起选，再用文本确认。
+   （CSS module 只哈希后缀，`SongMemoryCard_*` 前缀稳定。）
+3. **清完还剩一条 18px 的空壳。** `[data-module="song_memory"]` 容器仍在：
+   卡片子节点都被 `display:none` 了，只剩内边距。改为量整卡高度，≤24px 就连容器一起收。
+
+同期还清了两处：
+
+- **用户名旁的 VIP 徽标**：它是图片，DOM 里没有文字（`document.body.innerText` 里搜不到
+  "VIP"），实体是 `div.UserListenCard_vipIconWrap[role=button] > img[alt="VIP"]`。
+- **「单曲购买 · 购买单曲，永久拥有 / 去购买」**：在 `SingerMemoryCard_wrap` 里的一个
+  `section.sectionShared_section`，藏它所在的 `section`。
+
+页面自己的开关（`window._REJECT_DATA_.switchConfig`，共 21 项）与本组规则相关的四项：
+
+```
+showSongBenefits / showUserSpeedBtn / showUserVip / showSongMemoryBlock
+```
+
+开关为 false 时对应 DOM 根本不存在，隐藏函数空转——这点在 `heroTitle` 变体上实测到了：
+该变体里 `[class*="SongMemoryCard_sectionLabel"]` 命中 0，脚本不报错也不误伤别的内容。
+
+最终界面：今日听歌卡（用户名 / 今日听歌 0.4 小时 / Lv.8 / 再听2.4w分钟，可升级）、
+「我和ゆずソフト」卡（听歌总数 1 首 / 听歌时长 0 分钟 / TA的勋章）保留，
+权益块、1.5 倍加速、VIP 徽标、单曲购买全部消失，无空壳残留。
