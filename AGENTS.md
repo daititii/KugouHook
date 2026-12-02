@@ -92,6 +92,39 @@ ERROR: could not get idle state.
 
 然后看 `build.log` 里的 `BUILD SUCCESSFUL`，不要等进程退出信号。
 
+### 控制台打不出中文：Python 的 stdout 是 GBK，读取侧按 UTF-8 解
+
+这个坑反复踩，而且**看起来像"命令没执行"或"控件不存在"**，实际是编码。实测事实：
+
+```
+sys.stdout.encoding = gbk        sys.getfilesystemencoding = utf-8
+print('中文')      → d6 d0 ce c4          （GBK 字节）
+printf '中文'      → e4 b8 ad e6 96 87    （UTF-8 字节，bash 内建）
+```
+
+同一条输出里，shell 打出来的部分是 UTF-8、Python 打出来的是 GBK，读侧统一按 UTF-8 解码，
+所以 Python 那部分变成 `��`。GBK 编不出的字符（如 `♥`）更糟，直接
+`UnicodeEncodeError: 'gbk' codec can't encode character`，**整段输出连同后面的内容一起丢**。
+
+`python -X utf8 -c "print('中文')"` 才会吐 UTF-8。所以按下面的规矩来：
+
+| 场景 | 做法 |
+|---|---|
+| 探针/脚本的返回结果 | **写 UTF-8 文件再用 read 工具读**（`last_result.json`、`probe_out.json` 等），完全不过控制台 |
+| 确实要打控制台 | 中文按 `backslashreplace` 转义成 `\uXXXX`（`frida/run.py` 已内置这一条） |
+| 脚本里的中文常量 | 写进 `.py` 源码（源码默认 UTF-8），不要指望终端 |
+| `adb` 侧的日志、`uiautomator dump` | 先 `pull` 成本地文件或重定向到文件，再解析，**不要 `cat` 到终端** |
+| 想在终端直接看中文 | `export PYTHONIOENCODING=utf-8` 或每次 `python -X utf8`；控制台再 `chcp 65001` |
+
+**这两件事经实测不是编码问题，不要误判**：
+
+1. 命令行把中文传给 Python —— Windows 下 Python 用宽字符 API 取 argv，`python -c ... 中文`
+   得到的是正确的 `\u4e2d\u6587`；中文经 `-a` 送进 Frida JS 也正确（`-a text=水月陵` 命中 14 条）。
+2. 探针按文案命中 0 —— 先怀疑目标本身，别先怀疑编码。自检办法是拿一个**确定存在**的串
+   （歌名、`HesitationSnow`）跑一遍，命中正常就说明参数链路没问题；
+   命中 0 通常意味着那段文案根本不在 View 树里（服务端下发 / H5），
+   参见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的「第三类载体：H5 侧栏」。
+
 ### git push 曾因 credential.helper 指向不存在的程序而静默挂住
 
 症状和上面的构建一样：命令没有任何输出，也不返回，看起来像网络卡住。
