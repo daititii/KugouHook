@@ -237,9 +237,35 @@ ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真
 每次请求固定消耗 1 次，与报多少秒无关。所以"能领就领"等于一开机就把当天额度烧光。
 现在的逻辑是：
 
-- 剩余时长 **< 1800s（0.5h）** 才动手，一次补 **10800s（3h）**；
+- 剩余时长 **< 900s（15min）** 才动手，补多少由候选任务自己决定（见下）；
 - 一个枯水期只补一次，补完剩余变正，阈值自然不再触发；
-- 失败冷却 10 分钟；`canShow != 1` 或 `usedTimes >= number` 直接停手。
+- 失败冷却 3 分钟；`canShow != 1` 或 `usedTimes >= number` 直接停手。
+
+#### 阈值和冷却的取值是互相约束的
+
+这两个常量不能各自拍脑袋，必须同时满足两条：
+
+1. **阈值 > 冷却**。任务全被拒时进冷却，若阈值 <= 冷却时长，冷却跑完剩余时长
+   已经归零，一次重试窗口都没有。曾经是 600s 阈值配 600s 冷却，正好踩中。
+2. **阈值 < 最小可发放量 1800s**。阈值若 >= 1800，刚补完就又低于阈值，
+   会每轮触发、每轮消耗一次当日次数。
+
+现在取 900s 阈值 / 180s 冷却，落在 `(180, 1800)` 区间内，两头都留了余量。
+补得早不浪费次数：上限 10 × 1800s = 18000s = 5h 就是天花板，阈值只影响何时用完。
+
+#### 申请多少秒：跟着候选任务走，没有全局常量
+
+`max_seconds` **不是全局常量，就是该任务卡自己的 `seconds`**。实测：
+
+| 任务 | 卡片 `seconds` | 报多少 | 实得 | `issued_detail` |
+|---|---|---|---|---|
+| `HomePageIconRedDot` | 1800 | 10800 | 1800 | `c_seconds > max_seconds` |
+| `ImportPlaylist` | 86400 | 86400 | 86400 | `s_seconds == c_seconds` |
+| `pushtips`（`task_type=5`, `level=4`） | 1800 | 7200 | 7200 | `stepped_duration cal res 7200` |
+
+所以报得比卡片标称更多纯属无效。早先那个 `CLAIM_SECONDS = 10800` 常量已经删掉，
+现在 `asked` 由 `expectedSeconds()` 按候选任务算出：单值任务取卡片 `seconds`，
+阶梯任务按 `stepDuration` 累加 `STEPPED_LEVEL` 步。
 
 **剩余时长不能用 `RewardAdFreeListenTimeManager#g()`。** 它的 `a` 字段只在 `o()` 里赋值，
 领取之后不会重算，会一直停在旧值上，导致"刚补完又立刻判定该补"。这里改用发奖资格响应里的
@@ -269,11 +295,56 @@ ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真
 - 真正决定能不能领的只有服务端的 `canShow` 与 `usedTimes`/`number`，这两个
   `evaluate()` 本来就在判。
 
-所以 `pickTask()` 只负责"给出一个像样的 taskId"：优先带 `entrance_id` 的真入口任务，
-否则取第一个非空 id，最后兜底 `FALLBACK_TASK_ID`，**永远返回非空、不做可用性判断**。
+所以第一版改成了「不做任何可用性判断，给一个像样的 id 就行」。
 
-> 教训：判断"能不能领"只认服务端下发的频控字段。任务表里的字段描述的是界面，
-> 不是权限。
+#### 20.8.8 推翻了「`task_type` 不参与分支」
+
+上面那个结论在 20.6.4 成立，**20.8.8 起不成立**。`pk5\i.java:246-290`：
+
+```java
+if (v0_15 != 5) { v7_15 = ...recordManager.d1(p32); }   // 单值：卡片自己的 seconds
+else           { v7_15 = qk5.r.b(p34); ... }            // 阶梯：stepDuration 累加
+```
+
+于是「不用 `task_type`」导致排到 `task_type=1` 的任务、走单值分支、只发 1800，
+而阶梯任务 `level=4` 能发 7200。排序依据因此从「任务表顺序」改成**预期实发量**。
+
+这不是回到"用显示字段卡流程"：`task_type` 是客户端真正会分支的字段，
+和 `entrance_id`（卡片入口）、`total_number`（卡片可点性）性质不同。
+判断"能不能领"仍然只认 `canShow` 与 `usedTimes`/`number`。
+
+#### 仍然不要用 `entrance_id` 排序
+
+中间还插过一次 `sortedByDescending { entrance_id != 0 }`，本意是"优先真入口任务"。
+20.8.8 上它把 `VIPSongNumTask`（`entrance_id=60`）顶到第一位，而服务端不认这个 id。
+`entrance_id` 描述的是卡片从哪进来，和能不能领无关。
+
+#### 候选池必须累积，不能跟着宿主的请求缩水
+
+宿主不同入口请求 qualification 时带的 id 数组不同：
+
+```
+首页那套：... "Playicon","ImportPlaylist","ScorepageTask" ...    → 58 条，含 ImportPlaylist(86400s)
+详情页套：["DetailPageViewtask","Surprisetask","Limitedtask", ...] → 19 条，不含
+```
+
+早期实现把「最近一次宿主请求的 id 数组」当作刷新入参。宿主切到详情页那套之后，
+刷新也只问那 10 个 id，`ImportPlaylist` 就从候选池消失 —— 看起来像服务端下架，
+实际是自己把候选集缩掉了。现在用 `seenTaskIds` 做**只增不减的并集**。
+
+#### 调试开关
+
+| flag | 作用 |
+|---|---|
+| `reward.forceClaim=1` | 忽略剩余时长阈值，立刻补一次。**每次进程只放行一次** |
+| `reward.forceTask=<id>` | 只试指定 taskId；查不到就跳过并报警，不伪造类型 |
+
+`forceClaim` 的一次性闸门是必须的：补完会 `refreshQualification`，进而
+`captureQualification` 触发 `wakeUp` 叫醒下一轮，没有闸门就会自己喂自己、
+连续提交把当天次数打光（实测连发过两次）。
+
+`forceTask` 早期在查不到 id 时兜底成 `TaskCandidate(forced, 1, 0)`，把指定任务
+伪造成单值任务提交。这条兜底制造过「阶梯任务退化成 1800」的假象，已删除。
 
 #### 剩余时长为 0 不等于"没开通"
 
@@ -325,8 +396,26 @@ k0#o1(KGMusicWrapper)
 **探针自身的截断会骗人。** `RewardProbeFeature` 原先只打印任务表的前 20 条
 （`MAX_TASKS`），而 11-30 那天真实任务有 **52** 条、可领的有 7 条且都排在 20 之后。
 只看日志会得出"今天没有可领任务"的错误结论 —— 这个误判直接导致了上文的 `task_type` 事故。
-现在改成：前 20 条照打，但**可领的任务无论排多后都额外打出来**。
 写探针时要记住，**截断的输出不能用来下"没有"的结论**。
+
+### 探针默认输出量
+
+探针全量输出会淹掉日志：实测一次会话 350 行里有 165 行（47%）来自两个探针，
+其中 `RewardAdFreeListenRecordManager#L0` 一个方法就占 99 行（播放页刷新时每秒调几十次），
+一次 qualification 打整张 58 条任务表占 66 行。现在的默认行为：
+
+| 探针 | 默认 | 全量开关 |
+|---|---|---|
+| `reward.stepDuration` | 只在返回值**变化**时打一行 | — |
+| `reward.task` | 只打大额任务（`seconds > 3600`）与一行汇总 | `reward.probeFull=1` |
+
+汇总行形如 `probe reward.task count=58 notable=ImportPlaylist=86400s`。
+
+### DEBUG 默认不落文件
+
+`ModuleLog.debug()` 每条都 `flush()` 落盘，而 DEBUG 里有大量每轮触发的内容
+（feature 计时等），全量落文件会让日志无上限增长 —— 实测一次会话到 2.9 MB。
+现在 `debug()` 只进框架日志与 logcat，需要留档时设 `log.debug=1`。
 
 ## 广告位总表：19 个位置名
 

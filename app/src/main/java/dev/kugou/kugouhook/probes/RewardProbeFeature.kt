@@ -28,13 +28,14 @@ class RewardProbeFeature : Feature {
     }
 
     private fun installQualification(ctx: FeatureContext) {
-        val m = ctx.resolver.findMethod(
-            KugouTargets.AutoClaim.REWARD_API_CLASS,
-            KugouTargets.AutoClaim.QUALIFICATION_METHOD,
-            "org.json.JSONArray",
-            "String",
-            "boolean"
-        )
+        val m = ctx.symbols.rewardQualificationMethod?.resolve(ctx.resolver)
+            ?: ctx.resolver.findMethod(
+                KugouTargets.AutoClaim.REWARD_API_CLASS,
+                KugouTargets.AutoClaim.QUALIFICATION_METHOD,
+                "org.json.JSONArray",
+                "String",
+                "boolean"
+            )
         ctx.hooks.install("probe.reward.qualification", m) { chain ->
             val result = chain.proceed()
             runCatching {
@@ -44,17 +45,28 @@ class RewardProbeFeature : Feature {
                     ctx.log.info("probe reward.qualification data: ${dumpFields(data, QUALIFICATION_FIELDS)}")
                     val tasks = invokeGetter(data, "getTasks_info")
                     if (tasks is Iterable<*>) {
+                        // 整表逐条打印会一次刷几十行（实测一次 qualification 66 行），
+                        // 而绝大多数时候只关心两件事：有多少条、哪些额度大。
+                        // 所以这里只打「秒数明显高于常规 1800 的任务」+ 一行汇总，
+                        // 想全量看时把 `reward.probeFull=1` 打开。
+                        val full = ctx.flags.enabled(Flags.REWARD_PROBE_FULL)
+                        val notable = ArrayList<String>()
                         tasks.forEachIndexed { i, t ->
+                            val seconds = (invokeGetter(t, "getSeconds") as? Int) ?: 0
                             val totalNum = (invokeGetter(t, "getTotal_number") as? Int) ?: 0
                             val usedTimes = (invokeGetter(t, "getUsed_times") as? Int) ?: 0
-                            // 只打前 MAX_TASKS 条；但"还能领"的任务无论排多后都要打出来，
-                            // 否则会像 11-30 那次一样，在只看前 20 条的情况下
-                            // 误判成"今天没有可领的浏览任务"（实际 52 条里有）。
-                            if (i < MAX_TASKS || (totalNum > 0 && usedTimes < totalNum)) {
+                            val claimable = totalNum > 0 && usedTimes < totalNum
+                            if (full || seconds > NOTABLE_SECONDS || (claimable && i < MAX_TASKS)) {
                                 ctx.log.info("probe reward.task[$i] ${dumpFields(t, null)}")
                             }
+                            if (seconds > NOTABLE_SECONDS) {
+                                notable += "${invokeGetter(t, "getTask_id")}=${seconds}s"
+                            }
                         }
-                        ctx.log.info("probe reward.task count=${tasks.count()}")
+                        ctx.log.info(
+                            "probe reward.task count=${tasks.count()} " +
+                                "notable=${notable.take(MAX_NOTABLE).joinToString(",")}"
+                        )
                     }
                     val step = invokeGetter(data, "getStepDuration")
                     if (step != null) ctx.log.info("probe reward.stepDuration=$step")
@@ -70,12 +82,15 @@ class RewardProbeFeature : Feature {
     }
 
     private fun installRewardSubmit(ctx: FeatureContext) {
-        val m = ctx.resolver.findMethod(
-            KugouTargets.AutoClaim.REWARD_API_CLASS,
-            KugouTargets.AutoClaim.SUBMIT_REWARD_METHOD,
-            "String", "String", "String", "int", "int", "int", "String", "String",
-            "long", "String", "String", "long", "long", "boolean", "String"
-        )
+        // 发奖方法的参数个数逐版本漂移（20.6.4 十五个、20.8.8 十六个），
+        // 这里同样只认扫描结果，不写死签名。
+        val m = ctx.symbols.rewardSubmitMethod?.resolve(ctx.resolver)
+            ?: ctx.resolver.findMethod(
+                KugouTargets.AutoClaim.REWARD_API_CLASS,
+                KugouTargets.AutoClaim.SUBMIT_REWARD_METHOD,
+                "String", "String", "String", "int", "int", "int", "String", "String",
+                "long", "String", "String", "long", "long", "boolean", "String"
+            )
         ctx.hooks.install("probe.reward.submit", m) { chain ->
             val result = chain.proceed()
             runCatching {
@@ -112,6 +127,12 @@ class RewardProbeFeature : Feature {
         }
     }
 
+    /**
+     * `RewardAdFreeListenRecordManager#L0` 返回当前剩余秒数，播放页刷新时每秒被调用几十次。
+     *
+     * 逐次打印会把日志淹掉（实测一次会话 99 行全来自这里）。这里只在这个方法的
+     * **返回值发生变化**时才打一行——排查关心的是"什么时候变了"，不是"变了多少次"。
+     */
     private fun installStepDuration(ctx: FeatureContext) {
         val m = ctx.resolver.findMethod(
             KugouTargets.Probes.REWARD_RECORD_MANAGER,
@@ -119,10 +140,19 @@ class RewardProbeFeature : Feature {
         )
         ctx.hooks.install("probe.reward.stepDuration", m) { chain ->
             val result = chain.proceed()
-            runCatching { ctx.log.info("probe reward.stepDuration emit=$result") }
+            runCatching {
+                val text = result.toString()
+                if (text != lastStepEmit) {
+                    lastStepEmit = text
+                    ctx.log.info("probe reward.stepDuration emit=$text")
+                }
+            }
             result
         }
     }
+
+    @Volatile
+    private var lastStepEmit: String? = null
 
     private fun installRecordCount(ctx: FeatureContext) {
         val m = ctx.resolver.findMethod(
@@ -170,6 +200,12 @@ class RewardProbeFeature : Feature {
     private companion object {
         const val MAX_STR = 200
         const val MAX_TASKS = 20
+
+        /** 超过这个秒数的任务才算"大额"，值得单独打一行。常规值是 1800。 */
+        const val NOTABLE_SECONDS = 3600
+
+        /** 汇总行里最多列几个大额任务。 */
+        const val MAX_NOTABLE = 8
 
         val QUALIFICATION_FIELDS = setOf(
             "canShow", "status", "taskTime", "seconds", "usedTimes", "number",

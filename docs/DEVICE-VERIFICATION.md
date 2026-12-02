@@ -721,3 +721,75 @@ hidden player menu listen prompt row
   下次回到 20.6.4 时需要跑一次 `install summary` 对比（基线：53~61 条，视 flags 而定）。
 - **菜单提示条用的是全局 `TextView#setText`**：过滤条件只是一次 `contains`，但严格说偏离了
   「不对高频全局方法下 hook」的纪律；后续应换成该 panel 的专用绑定入口（本轮未找到，`t2` 与 `id/hwl1` 都不成立）。
+
+---
+
+## 免费听补时长在 20.8.8 上恢复（2026-12-02）
+
+宿主升到 20.8.8 后自动领取整个失效，日志第一行就写着原因：
+
+```
+12-02 15:52:50.786 [INFO] skip auto-claim: unsupported host version 20889
+12-02 15:52:50.813 [WARN] skip hook probe.reward.qualification: method not found
+12-02 15:52:50.813 [WARN] skip hook probe.reward.submit: method not found
+```
+
+`AutoClaimFeature.requiresAuditedVersion = true` 把功能整体挡在版本号外面，
+而实际需要改的只有类名/方法名/参数个数三处漂移。
+
+### 修复后的装载证据
+
+```
+12-02 16:08:11.292 [INFO] host versionCode=20889 matches supported profile (20.8.8)
+12-02 16:08:12.941 [INFO] symbols: source=dexkit resolved=16/16 scanMs=1556
+12-02 16:08:13.008 [INFO] auto claim enabled (need-based): ...
+12-02 16:08:13.008 [INFO] auto claim targets [V20889]: qualification=pk5.i#l submit=pk5.i#m(16)
+12-02 16:08:13.087 [INFO] install summary: hooks installed=54 skipped=3
+```
+
+`resolved=16/16` 说明新接入的两条 URL 锚点（`task_video/qualification`、`task_video/reward`）
+在 20.8.8 上各唯一命中。
+
+### 三次真实发奖（同一天、同一账号）
+
+| 任务 | `task_type` | level | 请求 | **实发** | `issued_detail` |
+|---|---|---|---|---|---|
+| `HomePageIconRedDot` | 1 | 1 | 10800 | 1800 | `c_seconds > max_seconds` |
+| `ImportPlaylist` | 1 | 1 | 86400 | **86400** | `s_seconds == c_seconds` |
+| `pushtips` | 5 | 4 | 7200 | **7200** | `stepped_duration cal res 7200, times: 3, ams_count: 4` |
+
+余额逐次核对（`authLeftSeconds`）：
+
+```
+1077  → 87476   (+86400, used 1→2)
+87445 → 94645   (+7200,  used 2→3)
+103387 → 189786 (+86400, used 8→9)   ← ImportPlaylist 第二次，仍是 86400
+```
+
+第三次与第一次是同一个任务、同一天，实发量完全一致，说明**大额任务可重复领取**。
+
+### 这一轮踩的坑（都记下来，避免重犯）
+
+1. **`area_id` 留空被拒**。服务端原文 `{"status":0,"error_code":30028,"data":{"message":"area_id illegal"}}`，
+   而这个错误码在客户端代码里搜不到，只能靠打印响应原文（`c#b()`）定位。
+2. **参数按下标逐位写死**。20.8.8 在中间插入 `int savedTime`，导致 `sourceId`(long) 被填成 `"02"`，
+   报 `argument 14 has type long, got java.lang.String`。改为前 9 位写死 + 尾部 6 位从末尾锚定。
+3. **`forceClaim` 自激**。补完触发 `refreshQualification` → `captureQualification` → `wakeUp`，
+   连续提交把次数打光。已加「每进程一次」闸门。
+4. **把 `forceTask` 兜底造成的假象当成服务端行为**。曾记录「阶梯任务领满后退化成单值」，
+   实际 `pushtips` 的 `task_type` 全程为 5、`total_number=0`（不限次数），用户 UI 上一直显示可领。
+   假象来源是查不到 id 时兜底成 `TaskCandidate(forced, 1, 0)`。**已删除该兜底。**
+5. **候选池跟着宿主请求缩水**。宿主切到详情页那套 id 数组后，刷新只问那 10 个 id，
+   `ImportPlaylist` 就从候选池消失，看起来像「服务端下架」。已改为累积并集。
+
+### 日志降噪
+
+实测一次会话 350 行里 165 行（47%）来自两个探针，其中 `RewardAdFreeListenRecordManager#L0`
+一个方法占 99 行。改动：`stepDuration` 只在值变化时打印；任务表只打大额任务（`seconds > 3600`）
+与一行汇总；`ModuleLog.debug()` 默认不落文件（曾攒到 2.9 MB）。
+
+### 未验
+
+- **跨天重置后的完整自然流程**：本轮 `used=9/10`、剩余约 52h，没法在不烧额度的前提下验证
+  「剩余 < 900s 自动补」的完整触发。次日 `usedTimes` 归零后需跑一次真实场景。
+- **20.6.4 回归**：设备未回退，本轮改动全在 20.8.8 上验证。

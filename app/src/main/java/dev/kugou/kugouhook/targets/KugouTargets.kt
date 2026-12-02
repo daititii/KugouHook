@@ -307,10 +307,32 @@ object KugouTargets {
         const val SEARCH_HOME_CONTENT_ID = 0x7f0a68fa // id/uo_
     }
 
+    /**
+     * 免费听激励发奖协议（`ads.gateway/v5` 下的 `task_video` 接口族）。
+     *
+     * 类名与方法名逐版本漂移：20.6.4 是 `we5.i#n` / `#k`，20.8.8 变成 `pk5.i#l` / `#m`。
+     * 因此正常路径走 [QUALIFICATION_ANCHOR] / [SUBMIT_REWARD_ANCHOR] 两条**请求 URL 字面量**
+     * 做 DexKit 语义定位（两个版本各唯一命中一次），下面的具体名字只在扫描不可用时兜底。
+     *
+     * 注意发奖方法的**参数个数本身也会变**：20.8.8 在下标 9 插了一个 `int savedTime`
+     * （15 参 → 16 参）。所以不能按固定位置传参，见 `AutoClaimFeature#buildSubmitArgs`。
+     */
     object AutoClaim {
         const val REWARD_API_CLASS = "we5.i"
         const val QUALIFICATION_METHOD = "n"
         const val SUBMIT_REWARD_METHOD = "k"
+
+        const val QUALIFICATION_ANCHOR =
+            "https://gateway.kugou.com/ads.gateway/v5/task_video/qualification"
+        const val SUBMIT_REWARD_ANCHOR =
+            "https://gateway.kugou.com/ads.gateway/v5/task_video/reward"
+
+        const val QUALIFICATION_ENTITY =
+            "com.kugou.framework.musicfees.freelisten.rewardad.entity.RewardQualificationEntity"
+
+        /** 发奖返回 `entity.c`，`c()` 才是真正的 `RewardAdEntity`。 */
+        const val SUBMIT_RESULT_ENTITY =
+            "com.kugou.framework.musicfees.freelisten.rewardad.entity.c"
     }
 
     /**

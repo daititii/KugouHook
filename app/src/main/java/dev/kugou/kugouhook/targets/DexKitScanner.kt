@@ -51,6 +51,12 @@ internal object DexKitScanner {
             val homeOperationRender = query("homeOperationRender", log) {
                 scanUniqueStringMethod(bridge, HOME_OPERATION_RENDER_ANCHOR)
             }
+            val rewardQualification = query("rewardQualification", log) {
+                scanUniqueStringMethod(bridge, KugouTargets.AutoClaim.QUALIFICATION_ANCHOR)
+            }
+            val rewardSubmit = query("rewardSubmit", log) {
+                scanUniqueStringMethod(bridge, KugouTargets.AutoClaim.SUBMIT_REWARD_ANCHOR)
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -70,7 +76,9 @@ internal object DexKitScanner {
                 listenPromptShowMethod = listenPromptShow,
                 homeBadgeBindMethod = homeBadgeBind,
                 homePromoCardPrepareMethod = homePromoCardPrepare,
-                homeOperationRenderMethod = homeOperationRender
+                homeOperationRenderMethod = homeOperationRender,
+                rewardQualificationMethod = rewardQualification,
+                rewardSubmitMethod = rewardSubmit
             )
         }
 

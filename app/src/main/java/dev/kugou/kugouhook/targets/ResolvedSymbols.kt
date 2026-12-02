@@ -67,7 +67,11 @@ data class ResolvedSymbols(
     /** 推荐页「广告 VIP 自动起播卡」预备（20.6.4 `pc5.j#J`，20.8.8 `ei5.j#J`）。 */
     val homePromoCardPrepareMethod: MethodRef? = null,
     /** 推荐页快捷入口下方运营推广条渲染（20.6.4 `#y7`，20.8.8 `#b9`）。 */
-    val homeOperationRenderMethod: MethodRef? = null
+    val homeOperationRenderMethod: MethodRef? = null,
+    /** 免费听资格查询（20.6.4 `we5.i#n`，20.8.8 `pk5.i#l`），按 `task_video/qualification` URL 定位。 */
+    val rewardQualificationMethod: MethodRef? = null,
+    /** 免费听发奖提交（20.6.4 `we5.i#k`，20.8.8 `pk5.i#m`），按 `task_video/reward` URL 定位。 */
+    val rewardSubmitMethod: MethodRef? = null
 ) {
     fun resolvedCount(): Int {
         var count = 0
@@ -85,10 +89,12 @@ data class ResolvedSymbols(
         if (homeBadgeBindMethod != null) count++
         if (homePromoCardPrepareMethod != null) count++
         if (homeOperationRenderMethod != null) count++
+        if (rewardQualificationMethod != null) count++
+        if (rewardSubmitMethod != null) count++
         return count
     }
 
-    fun totalCount(): Int = 14
+    fun totalCount(): Int = 16
 
     fun summary(): String = buildString {
         append("source=$source resolved=${resolvedCount()}/${totalCount()}")
@@ -116,6 +122,8 @@ data class ResolvedSymbols(
         if (homeBadgeBindMethod != null) put("homeBadgeBindMethod", homeBadgeBindMethod.toJson())
         if (homePromoCardPrepareMethod != null) put("homePromoCardPrepareMethod", homePromoCardPrepareMethod.toJson())
         if (homeOperationRenderMethod != null) put("homeOperationRenderMethod", homeOperationRenderMethod.toJson())
+        if (rewardQualificationMethod != null) put("rewardQualificationMethod", rewardQualificationMethod.toJson())
+        if (rewardSubmitMethod != null) put("rewardSubmitMethod", rewardSubmitMethod.toJson())
     }.toString(2)
 
     companion object {
@@ -162,6 +170,8 @@ data class ResolvedSymbols(
                     homeBadgeBindMethod = MethodRef.fromJson(obj.optJSONObject("homeBadgeBindMethod")),
                     homePromoCardPrepareMethod = MethodRef.fromJson(obj.optJSONObject("homePromoCardPrepareMethod")),
                     homeOperationRenderMethod = MethodRef.fromJson(obj.optJSONObject("homeOperationRenderMethod")),
+                    rewardQualificationMethod = MethodRef.fromJson(obj.optJSONObject("rewardQualificationMethod")),
+                    rewardSubmitMethod = MethodRef.fromJson(obj.optJSONObject("rewardSubmitMethod")),
                 )
             }.getOrNull()
         }

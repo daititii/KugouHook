@@ -692,3 +692,131 @@ k0#o1(KGMusicWrapper)                                    // isLimitSongPreInterc
 
 20.8.8 首启：`dexkit loaded via System.loadLibrary`，`symbols: source=dexkit resolved=14/14 scanMs=1334`；
 二启 `source=cache`，无 native 加载。比 20.6.4 的 10 项查询多约 350ms，一次性成本。
+
+---
+
+## 十四、20.8.8 上的发奖协议（2026-12-02 实测）
+
+20.8.8 把整套发奖协议换包改名，签名也变了。这一节全部是真机实测，不是推断。
+
+### 14.1 类/方法改名与锚点
+
+| 20.6.4 | 20.8.8 | 签名变化 |
+|---|---|---|
+| `we5.i#n(JSONArray,String,boolean)` | `pk5.i#l(...)` | 无 |
+| `we5.i#k`（15 参） | `pk5.i#m`（**16 参**） | 下标 9 插入 `int savedTime` |
+
+两版都可用**请求 URL 字面量**定位，全 DEX 唯一命中：
+
+- `https://gateway.kugou.com/ads.gateway/v5/task_video/qualification`
+- `https://gateway.kugou.com/ads.gateway/v5/task_video/reward`
+
+因此 `AutoClaim` 已接入 `DexKitScanner` 的 `scanUniqueStringMethod`，不再依赖类名硬编码。
+`resolved=16/16`，`qualification=pk5.i#l submit=pk5.i#m(16)`。
+
+### 14.2 参数必须按位置分段填，不能逐位写死
+
+20.8.8 是在中间**插入**参数，不是追加，所以按下标逐位写会整体错位：
+
+| 下标 | 20.6.4 | 20.8.8 |
+|---|---|---|
+| 0–8 | adId / adType / taskId / extraSeconds / level / recovered / extJson / externJson / playDuration | 同左 |
+| 9 | orderNum(String) | **savedTime(int)** ← 新增 |
+| 10–14 | areaId / recoveredTime / sourceId / autoOpen / uniToken | 整体后移一位 |
+| 15 | — | uniToken |
+
+现在前 9 位按下标写死、尾部 6 位从末尾锚定、中间的标量按反射拿到的类型补零。
+踩过的坑：把 `sourceId`（`long`）填成 `"02"`，报
+`argument 14 has type long, got java.lang.String`。
+
+### 14.3 `area_id` 必填，留空会被服务端直接拒
+
+```
+{"status":0,"error_code":30028,"data":{"message":"area_id illegal"}}
+```
+
+`area_id` 随 qualification 一起下发（实测 `"02"`），照抄即可。
+这个错误码在客户端代码里**搜不到**，只能靠打印响应原文定位——
+`pk5\i.java` 把原始报文放在返回对象 `c#b()` 里。
+
+教训：排查服务端拒绝时，只看 `error_code` 会一直猜，必须把 `b()` 打出来。
+
+### 14.4 `task_type` 真的会分支，而且决定发多少
+
+`pk5\i.java:246-290`：
+
+```java
+int v0_15 = qk5.r.c(p32);           // task_type
+if (TextUtils.isEmpty(p36)) {        // p36 = extJson
+    if (v0_15 != 5) {
+        v7_15 = ...recordManager.d1(p32);   // 单值：取该任务卡自己的 seconds
+    } else {
+        v7_15 = qk5.r.b(p34);               // 阶梯：按 stepDuration 累加
+        v6_4.put("stepped_info", pk5.i.j(p34));
+    }
+}
+```
+
+这和 20.6.4 的结论（`task_type` 只写请求体做统计）**不同**，20.8.8 起它真的分支。
+
+`qk5.r#b(level)` 从 `RewardAdFreeListenRecordManager#U0()`（已领次数）起，
+连续累加 `level` 步 `stepDuration`，越界取最后一格。
+
+### 14.5 `max_seconds` 不是全局常量，就是任务卡自己的 `seconds`
+
+这是上一版记错的地方。实测三组：
+
+| 任务 | 卡片 `seconds` | 报 `seconds` | 实得 | `issued_detail` |
+|---|---|---|---|---|
+| `HomePageIconRedDot` | 1800 | 10800 | 1800 | `c_seconds > max_seconds` |
+| `ImportPlaylist` | **86400** | 86400 | **86400** | `s_seconds == c_seconds` |
+| `pushtips`（`task_type=5`，`level=4`） | 1800 | 7200 | **7200** | `stepped_duration cal res 7200, times: 3, ams_count: 4` |
+
+结论：**报得比卡片标称更多必然被截**，照卡片的来就行。
+`ImportPlaylist` 一次给 24 小时，是同一天内可重复领取的（连领两次都是 86400）。
+
+阶梯任务给 7200 的 `issued_detail` 原文：
+
+```
+stepped_duration cal res 7200, times: 3, ams_count: 4, stepped_duration: 1800|1800|1800|1800, 7200,7200,s_seconds == c_seconds
+```
+
+`stepDuration` 实测为 `[2400, 1800×9]`，所以 `usedTimes=0` 时 `level=4` 能拿
+`2400+1800×3 = 7800`，之后起点靠后就是 `1800×4 = 7200`。
+
+### 14.6 一个我自己制造的假象：`task_type` 不会「退化」
+
+一度记录「阶梯任务领满后会退化成单值任务」，**这是错的**。证据：
+
+```
+16:39:31.406  task[1] pushtips task_type=5 total_number=0 used_times=0
+16:39:32.203  task[1] pushtips task_type=5 total_number=0 used_times=1   ← 领完仍是 5
+```
+
+真因是 `forceTask` 的兜底代码：查不到指定 id 时伪造成 `TaskCandidate(forced, 1, 0)`，
+于是走了单值分支、只发 1800。现在查不到直接跳过并报警，不提交。
+
+**`total_number=0` 表示不限次数**，不是「不能领」。用户 UI 上一直显示可领取是对的。
+
+### 14.7 候选池会缩水（`ImportPlaylist` 看起来「消失」的真因）
+
+宿主不同入口请求 qualification 时带的 id 数组不一样：
+
+```
+首页那套：... ,"Playicon","ImportPlaylist","ScorepageTask", ...    → 返回 58 条，含 ImportPlaylist
+详情页套：["DetailPageViewtask","Surprisetask","Limitedtask", ...] → 返回 19 条，不含
+```
+
+早期实现用「最近一次宿主请求的 id 数组」作为刷新入参，宿主切到详情页那套之后，
+刷新也只问那 10 个 id，`ImportPlaylist` 就从候选池里消失——看起来像服务端下架。
+
+现在改成**累积并集**（`seenTaskIds`，只增不减）。
+
+### 14.8 排序依据：预期实发量
+
+`task_type` 会随当次下发变化，不能当稳定属性。改为按估算的实发量排序：
+
+- 单值任务 → 卡片 `seconds`
+- 阶梯任务 → 从 `usedTimes` 起累加 `STEPPED_LEVEL` 步 `stepDuration`
+
+实测排序结果：`ImportPlaylist(1/86400s) > pushtips(5/7200s) > ...`。

@@ -87,11 +87,23 @@ class ModuleLog(private val module: XposedModule?) {
         writeToFile("INFO", msg)
     }
 
+    /**
+     * DEBUG 级别只进框架日志与 logcat，**默认不落文件**。
+     *
+     * 落文件的每条都会 `flush()`，而 DEBUG 里有不少每帧/每轮都会触发的内容
+     * （探针打点、feature 计时），全量落盘会让日志文件无上限增长：
+     * 实测一次会话能到 2.9 MB，其中近一半是这类噪声。
+     * 需要把 DEBUG 也留档时设 `log.debug=1`。
+     */
     fun debug(msg: String) {
         module?.log(android.util.Log.DEBUG, TAG, msg)
         android.util.Log.d(TAG, msg)
-        writeToFile("DEBUG", msg)
+        if (debugToFile) writeToFile("DEBUG", msg)
     }
+
+    /** 是否把 DEBUG 也写进状态文件；由 `log.debug=1` 打开。 */
+    @Volatile
+    var debugToFile: Boolean = false
 
     fun warn(msg: String) {
         module?.log(android.util.Log.WARN, TAG, msg)

@@ -80,6 +80,23 @@ class Flags(hostDataDir: String?) {
         const val REWARD_PROBE = "reward.probe"
         const val REWARD_AUTO_CLAIM = "reward.autoClaim"
 
+        /**
+         * 调试用：强制用某个 taskId 提交发奖，并跳过"剩余时长低于阈值"的判断。
+         *
+         * 用来在真机上单独验证某条任务的发奖路径（阶梯 vs 单值），
+         * 不必等剩余时长掉下来。不设或设为空 = 正常按需补。
+         */
+        const val REWARD_FORCE_TASK = "reward.forceTask"
+
+        /** 调试用：忽略剩余时长阈值，立刻触发一次补时长。 */
+        const val REWARD_FORCE_CLAIM = "reward.forceClaim"
+
+        /** 调试用：探针把整张任务表逐条打出来（默认只打大额任务与汇总行）。 */
+        const val REWARD_PROBE_FULL = "reward.probeFull"
+
+        /** 调试用：把 DEBUG 级别也写进日志文件（默认只进 logcat，避免文件无上限增长）。 */
+        const val LOG_DEBUG = "log.debug"
+
         /** 逗号分隔的 hook id 黑名单，用于真机上逐条关掉某几个 hook 做二分排查。 */
         const val HOOKS_OFF = "hooks.off"
 
@@ -93,6 +110,7 @@ class Flags(hostDataDir: String?) {
             UI_PROBE to false,
             REWARD_PROBE to false,
             REWARD_AUTO_CLAIM to false,
+            REWARD_FORCE_CLAIM to false,
             DEXKIT_SCAN to true,
             DEXKIT_RESCAN to false
         )

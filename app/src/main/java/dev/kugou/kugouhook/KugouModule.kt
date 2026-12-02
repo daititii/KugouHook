@@ -92,6 +92,7 @@ class KugouModule : XposedModule() {
         if (audit) log.info("hit audit enabled")
 
         val flags = Flags(param.applicationInfo.dataDir)
+        log.debugToFile = flags.enabled(Flags.LOG_DEBUG)
         log.info("flags: ${flags.describe()}")
 
         val symbols = SymbolResolver.resolve(
