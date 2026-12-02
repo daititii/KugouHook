@@ -214,6 +214,23 @@ object KugouTargets {
             "com.kugou.android.netmusic.bills.singer.detail.data.SingerPageBannerResult\$DataBean"
     }
 
+    /**
+     * 歌单详情页头部的「歌单品味不错，用AI工具投稿赚赏金」投稿引导条。
+     *
+     * 这一行是**独立布局** `res/a/f10.xml`（`layout/f10` = `0x7f0d1cf9`），
+     * 里面写死了文案与图标；被 inflate 后插进歌单页头部。
+     * 文案在布局属性里，所以 `findrefs string` 搜不到（既不是代码常量，也不是服务端下发）。
+     *
+     * 页面外壳是 `com.kugou.framework.uiframe.FragmentViewPlaylistLocal` /
+     * `FragmentViewPlaylistNet`（本地歌单 / 网络歌单两种），行根是 `FrameLayout id/v9z`。
+     */
+    object PlaylistPromo {
+        const val PAGE_VIEW_LOCAL = "com.kugou.framework.uiframe.FragmentViewPlaylistLocal"
+        const val PAGE_VIEW_NET = "com.kugou.framework.uiframe.FragmentViewPlaylistNet"
+        const val PAGE_FRAGMENT = "com.kugou.page.core.KGFrameworkFragment"
+        const val AI_SUBMIT_ROW_ID = 0x7f0a6cd0 // id/v9z，layout/f10 的根
+    }
+
     object PlayerPromo {        const val MINI_PLAYER_RENDERER = "uc.l0"
         const val MINI_PLAYER_CONTACT = "com.kugou.framework.musicfees.vip.contact.e"
         const val MINI_PLAYER_PARAMS = "uc.r0"

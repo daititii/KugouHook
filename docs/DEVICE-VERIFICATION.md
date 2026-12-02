@@ -1074,3 +1074,40 @@ showSongBenefits / showUserSpeedBtn / showUserVip / showSongMemoryBlock
 最终界面：今日听歌卡（用户名 / 今日听歌 0.4 小时 / Lv.8 / 再听2.4w分钟，可升级）、
 「我和ゆずソフト」卡（听歌总数 1 首 / 听歌时长 0 分钟 / TA的勋章）保留，
 权益块、1.5 倍加速、VIP 徽标、单曲购买全部消失，无空壳残留。
+
+## 歌单详情页的「投稿赚赏金」引导条（2026-12-02）
+
+文案是「歌单品味不错，用AI工具投稿赚赏金」，在歌单头部「播放全部 / 暂无收藏」按钮下面。
+
+### 定位
+
+1. `dump_views` 按文案命中控件 `KGUITextView id/f3i0`，父级是
+   `KGUILinearLayout id/f3b1`，再上是一层 `FrameLayout id/v9z`；宿主是
+   `com.kugou.framework.uiframe.FragmentViewPlaylistLocal`。
+2. `findrefs string` 搜文案与「投稿赚赏金」都为空 —— 说明它不是代码常量、也不是服务端下发。
+3. 按小端 uint32 在 APK 的 `res/**.xml` 里扫 `id/f3b1`，命中唯一一个文件
+   `res/a/f10.xml`，`aapt2 dump xmltree` 确认：这就是**一个独立布局**，根 `FrameLayout id/v9z`，
+   里面写死了图标、文案（`android:text`）和箭头。`aapt2 dump resources` 给出它叫 `layout/f10`（`0x7f0d1cf9`）。
+4. 两次现场探针（`setVisibility` by id / `setText` by 文案）都是 0 命中 —— 该行是布局默认可见，
+   且 MediaActivity 会缓存页面，重进不重新写文案。
+
+### 拦法
+
+hook `FragmentViewPlaylistLocal#c(KGFrameworkFragment, boolean)` 与
+`FragmentViewPlaylistNet#c(...)`（本地歌单 / 网络歌单两种外壳，切换歌单时复用同一视图），
+回调后按 `id/v9z` 找行并在 200/800/2000ms 各扫一次（兜住内容异步 attach），置 `GONE`。
+
+不 hook `LayoutInflater`：那会给全App 的 inflate 加钩子，为一行推广不值。
+
+### 实测结果（20.8.8 / 20889）
+
+```
+hook installed: vip.ui.playlistAiSubmitPromo -> com.kugou.framework.uiframe.FragmentViewPlaylistLocal#c
+hook installed: vip.ui.playlistAiSubmitPromo -> com.kugou.framework.uiframe.FragmentViewPlaylistNet#c
+install summary: hooks installed=68 skipped=1 lost=[probe.browse.landingPageCallback]
+hook hit[1]: vip.ui.playlistAiSubmitPromo
+hid playlist AI-submit promo row (FragmentViewPlaylistLocal#c -> 0x7f0a6cd0)
+```
+
+界面复核：该行消失，「播放全部 / 暂无收藏」下面直接是「32首歌曲」，无空档。
+同页的「AI智能推荐相似歌曲 / 去听听」仍然在（未处理）。

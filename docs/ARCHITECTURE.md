@@ -473,6 +473,7 @@ k0#o1(KGMusicWrapper)
 | 首页听书卡标题右侧「超值开通即享畅听」 | `ProgramBean#canShowLBookVipEntrance(ProgramBean)` | ✅ `LBookCardPromoFeature` |
 | 首页 / 我的 昵称右侧「靓」徽标 | `VanityNumberGuideAnimationView` 的两个图片加载方法 | ✅ `VanityNumberGuideFeature` |
 | 「我的」页免费听卡（免费听 / 剩余分钟 / 进度 / 查看详情） | `mine.tile.h#Sa(h$e)` → 卡片根 `id/czy0` | ✅ `MineFreeListenCardFeature` |
+| 歌单详情页「歌单品味不错，用AI工具投稿赚赏金」 | 布局 `layout/f10` 根 `id/v9z`；页面 `FragmentViewPlaylist*#c` 后按 id 收 | ✅ `PlaylistAiSubmitPromoFeature` |
 
 第二条的代码名叫 `VanityNumber`（不是 `fancy`/`lianghao`），20.6.4 里整个
 `com.kugou.common.useraccount.widget.VanityNumber*` 包都不存在，是 20.8.8 新增的。

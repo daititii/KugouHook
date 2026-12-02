@@ -10,6 +10,7 @@ import dev.kugou.kugouhook.features.MineFreeListenCardFeature
 import dev.kugou.kugouhook.features.MinePromoFeature
 import dev.kugou.kugouhook.features.PlayerAdFeature
 import dev.kugou.kugouhook.features.PlayerPromoFeature
+import dev.kugou.kugouhook.features.PlaylistAiSubmitPromoFeature
 import dev.kugou.kugouhook.features.SearchAdFeature
 import dev.kugou.kugouhook.features.SidebarWebPromoFeature
 import dev.kugou.kugouhook.features.SingerPageBannerFeature
@@ -49,6 +50,7 @@ object FeatureRegistry {
             MineFreeListenCardFeature(),
             SidebarWebPromoFeature(),
             SingerPageBannerFeature(),
+            PlaylistAiSubmitPromoFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),
