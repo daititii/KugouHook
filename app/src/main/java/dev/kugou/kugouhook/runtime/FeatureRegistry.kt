@@ -13,6 +13,7 @@ import dev.kugou.kugouhook.features.SearchAdFeature
 import dev.kugou.kugouhook.features.SplashAdFeature
 import dev.kugou.kugouhook.features.SplashGateFeature
 import dev.kugou.kugouhook.features.UpdatePromptFeature
+import dev.kugou.kugouhook.features.VanityNumberGuideFeature
 import dev.kugou.kugouhook.features.ViewVisibilityGuard
 import dev.kugou.kugouhook.probes.BrowseProbeFeature
 import dev.kugou.kugouhook.probes.RewardProbeFeature
@@ -40,6 +41,7 @@ object FeatureRegistry {
             PlayerPromoFeature(visibilityGuard),
             SearchAdFeature(),
             LBookCardPromoFeature(),
+            VanityNumberGuideFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

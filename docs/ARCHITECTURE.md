@@ -466,11 +466,18 @@ k0#o1(KGMusicWrapper)
 
 ### 不在登记表里的运营位
 
-登记表只收广告位，**运营位不在里面**，从这张表出发永远找不到它们。已处理一条：
+登记表只收广告位，**运营位不在里面**，从这张表出发永远找不到它们。已处理两条：
 
 | 界面 | 锚点 | 模块状态 |
 |---|---|---|
 | 首页听书卡标题右侧「超值开通即享畅听」 | `ProgramBean#canShowLBookVipEntrance(ProgramBean)` | ✅ `LBookCardPromoFeature` |
+| 首页 / 我的 昵称右侧「靓」徽标 | `VanityNumberGuideAnimationView` 的两个图片加载方法 | ✅ `VanityNumberGuideFeature` |
+
+第二条的代码名叫 `VanityNumber`（不是 `fancy`/`lianghao`），20.6.4 里整个
+`com.kugou.common.useraccount.widget.VanityNumber*` 包都不存在，是 20.8.8 新增的。
+首页 `QuickItemViewBinder$QuickItemViewHolder#E6` 与「我的」页 `lv.eg#M` 各自调
+`ot0.g$a#a(View,long)` 建同一个 `ot0.g`（`VanityNumberGuideContact`）容器，
+容器里放的就是布局预置的 `id/i_m1` 那个视图，所以拦视图自己一处覆盖两页。
 
 这条的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
 整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点。详见

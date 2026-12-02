@@ -383,6 +383,21 @@ object KugouTargets {
         const val HOME_OPERATION_AD_ID = 0x7f0adf67
 
         /**
+         * 昵称右侧的「靓号」引导徽标（六边形小图，无文字）。
+         *
+         * 内部代号是 `VanityNumber`，和礼物/铭牌那套 `com.kugou.fanxing.fancyaccount`
+         * 是两套东西，搜 "fancy"/"lianghao" 都找不到它。20.6.4 整个
+         * `com.kugou.common.useraccount.widget.VanityNumber*` 包都不存在，是 20.8.8 新增的。
+         *
+         * 宿主把它写进昵称行的布局（首页 `QuickUserInfoBarLayout` 的 `id/i_m1`、
+         * 「我的」页头部同款），再由 `ot0.g`（`VanityNumberGuideContact`）按服务端
+         * VIP 价格配置里的 `fancy_number_*` 字段决定加载哪张图。图片只有两个入口：
+         * 动态图 `(String,String,String,RequestManager,Function0,Function0,Function1)`
+         * 和静态图 `(String,RequestManager,Function0,Function1)`，都是 void。
+         */
+        const val VANITY_GUIDE_VIEW = "com.kugou.common.useraccount.widget.VanityNumberGuideAnimationView"
+
+        /**
          * 「我的」页头部徽章代理（20.6.4 是 `us.td`）。
          * 绑定方法的签名结构两版一致：`void(View root, UserInfoHelper, <lifecycle>)`。
          */

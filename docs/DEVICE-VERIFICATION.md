@@ -860,3 +860,49 @@ h201    存在: False
 完全一致（`canShowLBookVipEntrance(ProgramBean)Z`，20.6.4 的 `getclass` 已核对），
 但设备未回退，因此只在 20.8.8 上验证过。
 
+
+## 昵称右侧的「靓」徽标（2026-12-02）
+
+首页与「我的」页昵称右边各有一个六边形小图，里面一个「靓」字，无文字、无 desc 可用。
+20.6.4 没有它。
+
+### 定位过程
+
+1. `dump_views.js -a res=fancy` 命中 0 —— 说明控件 id 里没有 `fancy`。
+   内部代号其实是 **`VanityNumber`**，礼物/铭牌那套 `com.kugou.fanxing.fancyaccount`
+   是另一套东西，搜 `fancy` / `lianghao` 都找不到这个图标。
+2. 首页昵称行（`cl01` / `QuickUserInfoBarLayout`）子树：头像 `sdf`、昵称 `i0q1`、
+   50px 宽的 `i_m0`、标签行 `cl20`。`i_m0` 里三个兄弟：
+   `VanityNumberNameplateView(i_o0, GONE)`、`VanityNumberGuideAnimationView(i_m1, VISIBLE)`、
+   `VanityNumberRenewalGuideAnimationView(i_n1, GONE)`。可见的那个就是它。
+3. `findrefs method I0 class VanityNumberGuideAnimationView` → 唯一调用点 `ot0.p#z`；
+   `findrefs method D0` → `ot0.p#D`。两条分别对应动态图与静态图。
+4. `ot0.g$a#a(View,long)` 按 id 找到视图后建 `ot0.g` 容器，调用方只有两处：
+   首页 `QuickItemViewBinder$QuickItemViewHolder#E6`、「我的」页 `lv.eg#M`。
+   确认两页共用同一视图类，因此一条规则覆盖两处。
+
+### 为什么拦加载而不是拦可见性
+
+这个视图的可见性从不被宿主直接设：只有图片加载成功后的回调才 `setVisibility(0)`
+并 `E0(1)` 上报"已展示"。若在 `setVisibility` 上拦，`E0(1)` 仍会执行，宿主会以为引导在位，
+进而跳过 VIP 铭牌首帧（日志 `skip vip nameplate first frame, vanity guide is showing`）。
+拦在加载这一步，视图永远停在构造时的 `GONE`，状态回调也不会触发，铭牌与其它徽标不受影响。
+
+### 实测结果（20.8.8 / 20889）
+
+```
+hook installed: vanity.ui.guideIcon.static -> VanityNumberGuideAnimationView#D0
+hook installed: vanity.ui.guideIcon.dynamic -> VanityNumberGuideAnimationView#I0
+install summary: hooks installed=59 skipped=1 lost=[probe.browse.landingPageCallback]
+hook hit[1]: vanity.ui.guideIcon.static
+suppressed vanity-number guide icon (VanityNumberGuideAnimationView#D0 skipped)
+```
+
+**只命中静态路径 `D0`，动态 `I0` 一次未走**（这台账号上服务端只下发单张静态图）。
+动态那条作为兜底保留，签名 `(String,String,String,RequestManager,Function0,Function0,Function1)`，
+静态是 `(String,RequestManager,Function0,Function1)`，两者都按形状匹配、不写死混淆后的 `I0`/`D0`。
+
+界面复核：首页与「我的」页昵称右侧的「靓」均已消失，昵称与头像位置正常，未留空白占位。
+
+**20.6.4 未上机**：该类在 20.6.4 的 233,727 个类里不存在（`listclass` 空结果），
+规则在那一档主动跳过，不计入 `lost`。
