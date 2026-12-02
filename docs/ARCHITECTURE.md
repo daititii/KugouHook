@@ -459,7 +459,7 @@ k0#o1(KGMusicWrapper)
 | `play_card` | 播放页卡片 | ✅ `PlayerAdFeature` |
 | `play_top_bubble` | 播放页顶部气泡 | ✅ `PlayerAdFeature` |
 | `comment_flow` | 评论流广告 | ✅ `CommentAdFeature` |
-| `singer_page_banner` | 歌手页 banner | ❌ 未处理 |
+| `singer_page_banner` | 歌手页 banner | ✅ `SingerPageBannerFeature`（清空 `ads`，保留听歌记录页） |
 | `mobile_window` | 全屏弹窗广告 | ❌ 未处理 |
 | `mobile_bottom_tab` | 底部 tab 广告 | ❌ 未处理 |
 | `mine_page_under_tab_banner` | 「我的」页 tab 下 banner | 仅 20.6.4 登记，20.8.8 已移除；未处理 |

@@ -12,6 +12,7 @@ import dev.kugou.kugouhook.features.PlayerAdFeature
 import dev.kugou.kugouhook.features.PlayerPromoFeature
 import dev.kugou.kugouhook.features.SearchAdFeature
 import dev.kugou.kugouhook.features.SidebarWebPromoFeature
+import dev.kugou.kugouhook.features.SingerPageBannerFeature
 import dev.kugou.kugouhook.features.SplashAdFeature
 import dev.kugou.kugouhook.features.SplashGateFeature
 import dev.kugou.kugouhook.features.UpdatePromptFeature
@@ -46,6 +47,7 @@ object FeatureRegistry {
             VanityNumberGuideFeature(),
             MineFreeListenCardFeature(),
             SidebarWebPromoFeature(),
+            SingerPageBannerFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

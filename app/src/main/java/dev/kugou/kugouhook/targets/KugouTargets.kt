@@ -182,8 +182,27 @@ object KugouTargets {
         const val LBOOK_VIP_ENTRANCE_PAY_GATE = "canShowLBookPayEntrance"
     }
 
-    object PlayerPromo {
-        const val MINI_PLAYER_RENDERER = "uc.l0"
+    /**
+     * 歌手页顶部那个自动左右轮播（`AutoHorizontalRecyclerView`）里的推广页。
+     *
+     * 轮播的第一页是「你已收听 TA 的歌曲 N%」这类统计（`SingerMemoryResult`），
+     * 后面的页由 `SingerPageBannerResult$DataBean#ads` 生成的 `singer_page_banner` 广告。
+     * 绑定入口是 `...singer.detail.ui.view.c#S(gl2.b)`：先遍历 `p18.f.data.ads` 拼推广页，
+     * 再拼听歌记录 / 直播 / 演唱会等，最后 `adapter.setData(list)`。
+     *
+     * 三个类名在两版上都**未被混淆**，且结构一致：
+     * `gl2.b.f` → `SingerPageBannerResult.data` → `DataBean.ads`（`java.util.List`）。
+     * 因此不用按版本写常量，按"参数类型里有 SingerPageBannerResult 字段"来找绑定方法即可。
+     */
+    object SingerDetail {
+        const val VIEW = "com.kugou.android.netmusic.bills.singer.detail.ui.view.c"
+        const val PAGE_BANNER =
+            "com.kugou.android.netmusic.bills.singer.detail.data.SingerPageBannerResult"
+        const val PAGE_BANNER_DATA =
+            "com.kugou.android.netmusic.bills.singer.detail.data.SingerPageBannerResult\$DataBean"
+    }
+
+    object PlayerPromo {        const val MINI_PLAYER_RENDERER = "uc.l0"
         const val MINI_PLAYER_CONTACT = "com.kugou.framework.musicfees.vip.contact.e"
         const val MINI_PLAYER_PARAMS = "uc.r0"
         const val MINI_PLAYER_TEXT = "com.kugou.framework.musicfees.vip.contact.d"

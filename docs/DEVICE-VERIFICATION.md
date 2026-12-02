@@ -997,3 +997,45 @@ sidebar web promo hide armed (https://activity.kugou.com/sidebar/v-bf7d3bed/inde
 累计播放 70 次 278 分钟）与「我和水月陵的听歌回忆」全部保留，无空白占位。
 
 **20.6.4 未上机**：X5 类与侧栏页在两版都在，但设备未回退，只在 20.8.8 上验证过。
+
+## 歌手页轮播里的 singer_page_banner（2026-12-02）
+
+歌手页顶部「你已收听 TA 的歌曲 N%」那块是个自动左右轮播，翻到下一屏就是推广。
+
+### 定位
+
+1. `findrefs string singer_page_banner` → 曝光上报在
+   `com.kugou.android.netmusic.bills.singer.detail.ui.view.c#P(int)`，点击上报在 `#O(View, AdsBean)`，
+   数据请求走 `nl2.d#m`（`https://gateway.kugou.com/adp/ad/v1/singer_page_banner`）。
+2. 反编译 `c` 后看绑定方法 `S(gl2.b)`：先遍历 `p18.f.data.ads`
+   （`SingerPageBannerResult$DataBean#ads`）拼推广页，再拼听歌记录（`p18.a`）、
+   直播（`p18.e`）、演唱会、回忆等，最后 `this.g.setData(列表)` + `notifyDataSetChanged()`。
+3. `gl2.b` 的字段：`a`=SingerMemoryResult（听歌记录）、`e`=SingerLiveResult、
+   `f`=**SingerPageBannerResult**（推广）、`c`=ConcertResult、`g`=GroupOnline。
+
+### 拦法
+
+hook `c#S(gl2.b)`，进方法前把 `gl2.b#f → data → ads` 这个 `List` 清空。
+宿主里那段判定 `bf5.f.c(ads)` 随即为 false，自己跳过推广页；
+听歌记录/直播/演唱会等与 `ads` 无关，照常拼接。只剩一页时 `C()` 里
+`getItemCount() <= 1 → f.p()`，宿主自己停止自动轮播，不需要额外动作。
+
+字段按**类型**找（`gl2.b` 中类型为 `SingerPageBannerResult` 的字段、其 `data`、
+`DataBean` 中的 `java.util.List`），不写死混淆名；绑定方法按
+「唯一参数的类型上有 `SingerPageBannerResult` 字段」识别。
+三个类名在两版上都未混淆，`listclass` 已核对 20.6.4 完全一致。
+
+### 实测结果（20.8.8 / 20889）
+
+```
+hook installed: ad.singerPageBanner -> com.kugou.android.netmusic.bills.singer.detail.ui.view.c#S
+install summary: hooks installed=65 skipped=1 lost=[probe.browse.landingPageCallback]
+hook hit[1]: ad.singerPageBanner
+cleared singer page banner ads (com.kugou.android.netmusic.bills.singer.detail.ui.view.c#S, 1 ad page(s))
+```
+
+界面复核：轮播只剩「你已收听 TA 的歌曲 11%」一页；间隔 5 秒连拍三张，
+轮播区域像素完全一致（三次 md5 相同），确认不再自动切换到推广页。
+播放全部/关注、听众数、四个 tab 与歌曲列表均不受影响。
+
+**20.6.4 未上机**：三个类名与结构在两版一致，但设备未回退，只在 20.8.8 上验证过。
