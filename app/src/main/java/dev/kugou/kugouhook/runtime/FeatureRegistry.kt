@@ -6,6 +6,7 @@ import dev.kugou.kugouhook.features.FeedAdFeature
 import dev.kugou.kugouhook.features.HomePromoFeature
 import dev.kugou.kugouhook.features.LBookCardPromoFeature
 import dev.kugou.kugouhook.features.MineBannerFeature
+import dev.kugou.kugouhook.features.MineFreeListenCardFeature
 import dev.kugou.kugouhook.features.MinePromoFeature
 import dev.kugou.kugouhook.features.PlayerAdFeature
 import dev.kugou.kugouhook.features.PlayerPromoFeature
@@ -42,6 +43,7 @@ object FeatureRegistry {
             SearchAdFeature(),
             LBookCardPromoFeature(),
             VanityNumberGuideFeature(),
+            MineFreeListenCardFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

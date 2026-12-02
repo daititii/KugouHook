@@ -906,3 +906,43 @@ suppressed vanity-number guide icon (VanityNumberGuideAnimationView#D0 skipped)
 
 **20.6.4 未上机**：该类在 20.6.4 的 233,727 个类里不存在（`listclass` 空结果），
 规则在那一档主动跳过，不计入 `lost`。
+
+## 「我的」页免费听卡（2026-12-02）
+
+「我的」页昵称下方那张 `免费听 / 剩余 N 分钟 / 分段进度 / 查看详情` 的卡。
+
+### 定位过程
+
+1. `dump_views` 按 `res=czy0` 展开子树，确认它是 `KGUIConstraintLayout`，内容只有
+   `免费听`(`d000`)、`剩余N分钟`(`czz1`)、`AllDayBannerProgressView`(`d001`) 与
+   `查看详情`(`czz0`)，块内没有第三方广告控件。
+2. `trace_ui.js -a mode=vis -a id=0x7f0aa62e` 现场盯 `setVisibility`，切走再切回「我的」
+   后拿到调用栈：`onFragmentResume → h#.ha → h#.ia → h#.Na → h#.Sa`。
+   `Sa(h$e)` 就是绑定这张卡的方法，末尾 `G1.setVisibility(0)` 把卡片（`czy0`）显示出来。
+3. `h#ia(boolean,String)` 按 `MyPageInfo#canShowAllDayBanner()==1` 在
+   `Ra → Sa`（全天免费听卡）与老流程 `Na`（免费模式入口广告卡）之间二选一。
+   **拦这个判定只会换成另一张老卡**，所以不动它。
+4. 外层 `mm5`（`0x7f0a3e97`）在页面另两处也被复用（一次探测命中 3 个不同位置的同一个 id），
+   属于共享容器，不能整体隐藏。
+
+### 拦法
+
+hook `h#Sa(h$e)`：先 `proceed()` 保留宿主全部绑定与 `Da/Ha/Ca/g8` 刷新逻辑，
+再把卡片根 `id/czy0` 置 `GONE`。字段名 `G1` 是 R8 产物，不写死；按
+「字段类型是 View 且 `id == 0x7f0aa62e`」查找并缓存字段。
+
+### 实测结果（20.8.8 / 20889）
+
+```
+hook installed: vip.ui.mineFreeListenCard -> com.kugou.android.app.mine.tile.h#Sa
+install summary: hooks installed=60 skipped=1 lost=[probe.browse.landingPageCallback]
+hook hit[1..3]: vip.ui.mineFreeListenCard
+hid mine free-listen card (com.kugou.android.app.mine.tile.h#Sa -> view 0x7f0aa62e)
+```
+
+界面复核：「免费听」整块消失，其下方「乐签」一行直接接四个入口（我喜欢/本地·云盘/听书/已购/全部），
+没有留下空白占位或错位。
+
+**20.6.4 未上机**：该版本 `com.kugou.android.app.mine.tile` 包仍是语义类名
+（`FreeModeBaseCardTile` / `LocalEntryViewTile` / `RecentPlayTile`），没有 `h`，也没有这张全天卡，
+规则在那一档只打一行 info、不计入 `lost`。

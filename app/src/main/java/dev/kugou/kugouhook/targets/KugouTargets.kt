@@ -414,6 +414,26 @@ object KugouTargets {
         const val AUDIOBOOK_MODEL = "yu.c"
         const val AUDIOBOOK_BIND_METHOD = "C"
         const val BOOK_VIP_CONTAINER_ID = 0x7f0adf8a // id/i9u1
+
+        /**
+         * 「我的」页的免费听卡片（`免费听 / 剩余 N 分钟 / 进度 / 查看详情`）。
+         *
+         * 宿主把它做成一块固定 ViewStub 展开的 tile：根是 `id/czy0`
+         * （`KGUIConstraintLayout`），里面是 `AllDayBannerProgressView` 那条分段进度条。
+         * 显示路径是 `h#Sa(h$e)`：写「免费听」标题、填剩余时长、把 `czy0` 置 VISIBLE。
+         *
+         * 上游 `ia(boolean,String)` 按 `MyPageInfo#canShowAllDayBanner()==1` 在
+         * `Ra → Sa`（全天免费听卡）和老流程 `Na`（免费模式入口广告卡）之间二选一，
+         * **所以不能拦 `canShowAllDayBanner`**——那只会换成另一张老卡片。
+         *
+         * 20.6.4 的 `com.kugou.android.app.mine.tile` 包还是语义类名
+         * （`FreeModeBaseCardTile` / `LocalEntryViewTile` / `RecentPlayTile`），
+         * 没有 `h`，也没有这一个全天卡片，所以本规则只在 20.8.8 生效。
+         */
+        const val MINE_FREE_MODE_TILE = "com.kugou.android.app.mine.tile.h"
+        const val MINE_FREE_MODE_TILE_PARAM = "com.kugou.android.app.mine.tile.h\$e"
+        const val MINE_FREE_MODE_BIND_METHOD = "Sa"
+        const val MINE_FREE_LISTEN_CARD_ID = 0x7f0aa62e // id/czy0
     }
 
     object Probes {
