@@ -194,8 +194,20 @@ object KugouTargets {
      * `gl2.b.f` → `SingerPageBannerResult.data` → `DataBean.ads`（`java.util.List`）。
      * 因此不用按版本写常量，按"参数类型里有 SingerPageBannerResult 字段"来找绑定方法即可。
      */
-    object SingerDetail {
-        const val VIEW = "com.kugou.android.netmusic.bills.singer.detail.ui.view.c"
+    /**
+     * 广告位登记表与它的曝光/点击上报口。
+     *
+     * 所有位的曝光/点击最终都走 `#n(slot, id, entity)` 这一个静态方法
+     * （`mobile_bottom_tab` 例外，它走 `t7.a` 的 `AdSysUnionEntity`）。
+     * 因此用它做"实际出没哪些位"的统计口径，比读静态登记表可靠。
+     */
+    object AdSlots {
+        const val REGISTRY_V20649 = "q8.d"
+        const val REGISTRY_V20889 = "ba.d"
+        const val REPORT_METHOD = "n"
+    }
+
+    object SingerDetail {        const val VIEW = "com.kugou.android.netmusic.bills.singer.detail.ui.view.c"
         const val PAGE_BANNER =
             "com.kugou.android.netmusic.bills.singer.detail.data.SingerPageBannerResult"
         const val PAGE_BANNER_DATA =

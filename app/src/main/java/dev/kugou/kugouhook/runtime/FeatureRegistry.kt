@@ -20,6 +20,7 @@ import dev.kugou.kugouhook.features.VanityNumberGuideFeature
 import dev.kugou.kugouhook.features.ViewVisibilityGuard
 import dev.kugou.kugouhook.probes.BrowseProbeFeature
 import dev.kugou.kugouhook.probes.RewardProbeFeature
+import dev.kugou.kugouhook.probes.SlotProbeFeature
 import dev.kugou.kugouhook.probes.UiProbeFeature
 
 /**
@@ -52,6 +53,7 @@ object FeatureRegistry {
             UiProbeFeature(),
             RewardProbeFeature(),
             BrowseProbeFeature(),
+            SlotProbeFeature(),
         )
     }
 

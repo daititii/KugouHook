@@ -93,6 +93,15 @@ class Flags(hostDataDir: String?) {
         const val REWARD_AUTO_CLAIM = "reward.autoClaim"
 
         /**
+         * 广告位实际出没统计：挂 `登记表类#n(slot,id,entity)`（曝光/点击的唯一上报口），
+         * 把真实出现过的位名打进日志，用来判断"哪些位在我账号上真的会出广告"。
+         *
+         * 登记表只说明代码里声明过哪些位，空填充时宿主根本不插入控件，
+         * 所以静态清单不能当作"该做哪些位"的依据。
+         */
+        const val AD_PROBE_SLOTS = "ad.probe.slots"
+
+        /**
          * 调试用：强制用某个 taskId 提交发奖，并跳过"剩余时长低于阈值"的判断。
          *
          * 用来在真机上单独验证某条任务的发奖路径（阶梯 vs 单值），
@@ -123,6 +132,7 @@ class Flags(hostDataDir: String?) {
             REWARD_PROBE to false,
             REWARD_AUTO_CLAIM to false,
             REWARD_FORCE_CLAIM to false,
+            AD_PROBE_SLOTS to false,
             DEXKIT_SCAN to true,
             DEXKIT_RESCAN to false
         )

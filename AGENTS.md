@@ -322,6 +322,11 @@ $apk = 'G:\hook_test\kugou-20649-base.apk'
      - `ui.probe=1`：通用弹窗、`PopupWindow`、`WindowManager.addView`、`SurfaceView` 探针；
      - `ui.probe.text=关键词1,关键词2` / `ui.probe.id=0x7f0a...,0x7f0a...`：动态过滤 `TextView#setText`、`LayoutInflater#inflate` 与 `View#setVisibility` 并打去系统帧后的调用栈。
    - 拦完后用 `kugouhook.audit` + 界面肉眼确认，**不要用"日志有 hit"当作成功**。
+   - `ad.probe.slots=1`：广告位**实际出没**统计。登记表只说明代码里声明过哪些位，
+     空填充时宿主连控件都不插，所以"表里有、界面上永远没有"是常态；
+     这个探针挂登记表的 `#n(slot, id, entity)`（所有位曝光/点击的唯一上报口，
+     `mobile_bottom_tab` 除外），按 slot 名计数打进日志。
+     **判断"某个位值不值得做"要先看这个，不要只看静态清单。**
 
 Frida 脚本已移出本仓库，存在 `G:\hook_test\frida`，不进 git，仅供本地逆向调试使用。
 
