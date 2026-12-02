@@ -162,6 +162,24 @@ object KugouTargets {
         const val DRESS_OP_IMAGE_GETTER = "t"
         const val DRESS_EXPIRE_PREFS = "com.kugou.framework.musicfees.dress.DressExpirePrefs"
         const val DRESS_OP_IMAGE_KEY = "op_image_url"
+
+        /**
+         * 首页「听书·电台」推荐卡标题右侧的开通入口（「超值开通即享畅听」，
+         * `LBookRecCardVipLayout`）。
+         *
+         * 这一条**不在** `q8.d`/`ba.d` 的广告位登记表里，是运营位；文案由服务端下发
+         * （`LBookVipEntranceData#getOpenButtonText`），`{vip_price}` 还会被拆成三段
+         * 分别写进 `ext1`/`ext1+1`/`ext1+2`，所以整包搜文案一无所获。
+         *
+         * 方法签名在 20.6.4 与 20.8.8 上完全一致（方法名未混淆、返回 boolean、
+         * 唯一入参就是自己的类型），属跨版本稳定锚点。宿主 `ProgramViewHolder#q4`
+         * 里已有"不展示"分支：判定为 false → `setLBookVipViewGone()` + `setShowEntranceType(-1)`，
+         * 因此只需让判定返回 false，不必自己隐藏控件（`h1w0` 是整个卡片头部，
+         * 标题/播放全部/倒计时都在里面，不能整体 GONE）。
+         */
+        const val LBOOK_CARD_BEAN = "com.kugou.android.app.newtingtab.bean.ProgramBean"
+        const val LBOOK_VIP_ENTRANCE_GATE = "canShowLBookVipEntrance"
+        const val LBOOK_VIP_ENTRANCE_PAY_GATE = "canShowLBookPayEntrance"
     }
 
     object PlayerPromo {

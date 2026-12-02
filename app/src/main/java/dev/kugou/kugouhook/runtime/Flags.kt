@@ -77,6 +77,18 @@ class Flags(hostDataDir: String?) {
         private const val FLAG_FILE = "kugouhook.flags"
 
         const val UI_PROBE = "ui.probe"
+
+        /**
+         * 动态 UI 探针：按逗号分隔的文案子串过滤 `TextView#setText`（无需重编即可抓任意文案调用栈）。
+         */
+        const val UI_PROBE_TEXT = "ui.probe.text"
+
+        /**
+         * 动态 UI 探针：按逗号分隔的 `0x...` 或十进制控件 ID 过滤
+         * `LayoutInflater#inflate`、`TextView#setText` 与 `View#setVisibility(int)`。
+         */
+        const val UI_PROBE_ID = "ui.probe.id"
+
         const val REWARD_PROBE = "reward.probe"
         const val REWARD_AUTO_CLAIM = "reward.autoClaim"
 

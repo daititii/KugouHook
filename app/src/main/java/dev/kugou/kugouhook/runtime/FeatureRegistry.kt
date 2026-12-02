@@ -4,6 +4,7 @@ import dev.kugou.kugouhook.features.AutoClaimFeature
 import dev.kugou.kugouhook.features.CommentAdFeature
 import dev.kugou.kugouhook.features.FeedAdFeature
 import dev.kugou.kugouhook.features.HomePromoFeature
+import dev.kugou.kugouhook.features.LBookCardPromoFeature
 import dev.kugou.kugouhook.features.MineBannerFeature
 import dev.kugou.kugouhook.features.MinePromoFeature
 import dev.kugou.kugouhook.features.PlayerAdFeature
@@ -38,6 +39,7 @@ object FeatureRegistry {
             MinePromoFeature(visibilityGuard),
             PlayerPromoFeature(visibilityGuard),
             SearchAdFeature(),
+            LBookCardPromoFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

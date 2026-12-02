@@ -7,6 +7,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.TextView
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureCategory
 import dev.kugou.kugouhook.runtime.FeatureContext
@@ -16,6 +17,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * UI 观测探针：记录弹窗、浮层、SurfaceView 与标志性推广容器的创建调用栈，只观测不拦截。
+ *
+ * 支持两种触发模式（可叠加）：
+ * - `ui.probe=1`：全量弹窗/SurfaceView/Window 探针（及 20.6.4 已知推广容器 inflate 探针）；
+ * - `ui.probe.text=...` / `ui.probe.id=0x...,0x...`：按运行期开关动态过滤 `setText`/`inflate`/`setVisibility`，
+ *   无需改代码重编译即可在任意宿主版本抓调用栈。
  */
 class UiProbeFeature : Feature {
 
@@ -30,21 +36,50 @@ class UiProbeFeature : Feature {
     private val dialogFragmentHits = AtomicInteger()
     private val adCardHits = AtomicInteger()
     private val playlistPromoHits = AtomicInteger()
+    private val inflateIdHits = AtomicInteger()
+    private val textHits = AtomicInteger()
+    private val visibilityHits = AtomicInteger()
 
-    override fun isEnabled(ctx: FeatureContext): Boolean = ctx.flags.enabled(Flags.UI_PROBE)
+    override fun isEnabled(ctx: FeatureContext): Boolean =
+        ctx.flags.enabled(Flags.UI_PROBE) ||
+            ctx.flags.list(Flags.UI_PROBE_TEXT).isNotEmpty() ||
+            parseIds(ctx.flags.list(Flags.UI_PROBE_ID)).isNotEmpty()
 
     override fun install(ctx: FeatureContext) {
-        ctx.log.info("ui probe enabled: recording dialog/popup/window creators")
-        installDialogShow(ctx)
-        installPopupWindow(ctx)
-        installWindowManager(ctx)
-        installSurfaceView(ctx)
-        installDialogConstructor(ctx)
-        installDialogFragmentShow(ctx)
-        installAdCardInflate(ctx)
+        val broad = ctx.flags.enabled(Flags.UI_PROBE)
+        val textFilters = ctx.flags.list(Flags.UI_PROBE_TEXT).toList()
+        val idFilters = parseIds(ctx.flags.list(Flags.UI_PROBE_ID))
+        ctx.log.info(
+            "ui probe enabled: broad=$broad textFilters=$textFilters " +
+                "idFilters=[${idFilters.joinToString(",") { "0x${it.toUInt().toString(16)}" }}]"
+        )
+
+        if (broad) {
+            installDialogShow(ctx)
+            installPopupWindow(ctx)
+            installWindowManager(ctx)
+            installSurfaceView(ctx)
+            installDialogConstructor(ctx)
+            installDialogFragmentShow(ctx)
+        }
+
+        val includeAuditedMarkers = broad && ctx.isAuditedVersion
+        if (includeAuditedMarkers || idFilters.isNotEmpty()) {
+            installInflateProbe(ctx, idFilters, includeAuditedMarkers)
+        }
+        if (textFilters.isNotEmpty() || idFilters.isNotEmpty()) {
+            installTextProbe(ctx, textFilters, idFilters)
+        }
+        if (idFilters.isNotEmpty()) {
+            installVisibilityProbe(ctx, idFilters)
+        }
     }
 
-    private fun installAdCardInflate(ctx: FeatureContext) {
+    private fun installInflateProbe(
+        ctx: FeatureContext,
+        idFilters: IntArray,
+        includeAuditedMarkers: Boolean
+    ) {
         val hookId = "probe.adCard.parse"
         val inflate = runCatching {
             LayoutInflater::class.java.getDeclaredMethod(
@@ -61,27 +96,42 @@ class UiProbeFeature : Feature {
             val result = chain.proceed()
             runCatching {
                 val layout = chain.args[0] as? Int
-                val root = result as? View
-                val hit = root != null && KugouTargets.Probes.AD_CARD_MARKERS.any {
+                val root = result as? View ?: return@runCatching
+                if (idFilters.isNotEmpty()) {
+                    for (targetId in idFilters) {
+                        if (root.findViewById<View>(targetId) != null) {
+                            val n = inflateIdHits.incrementAndGet()
+                            if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
+                                ctx.log.info(
+                                    "probe inflateId[$n] targetId=0x${targetId.toUInt().toString(16)} " +
+                                        "(${resName(root, targetId)}) layout=0x${layout?.toUInt()?.toString(16)} " +
+                                        "root=${root.javaClass.name}\n${stackOf()}"
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!includeAuditedMarkers) return@runCatching
+                val hit = KugouTargets.Probes.AD_CARD_MARKERS.any {
                     root.findViewById<View>(it) != null
                 }
                 if (hit) {
                     val n = adCardHits.incrementAndGet()
                     if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
                         ctx.log.info(
-                            "probe adCard[$n] layout=0x${layout?.toString(16)} root=${root?.javaClass?.name}\n" +
+                            "probe adCard[$n] layout=0x${layout?.toUInt()?.toString(16)} root=${root.javaClass.name}\n" +
                                 stackOf()
                         )
                     }
                 }
-                val promo = root != null && KugouTargets.Probes.PLAYLIST_PROMO_MARKERS.any {
+                val promo = KugouTargets.Probes.PLAYLIST_PROMO_MARKERS.any {
                     root.findViewById<View>(it) != null
                 }
                 if (promo) {
                     val n = playlistPromoHits.incrementAndGet()
                     if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
                         ctx.log.info(
-                            "probe playlistPromo[$n] layout=0x${layout?.toString(16)} root=${root?.javaClass?.name}\n" +
+                            "probe playlistPromo[$n] layout=0x${layout?.toUInt()?.toString(16)} root=${root.javaClass.name}\n" +
                                 stackOf()
                         )
                     }
@@ -89,6 +139,125 @@ class UiProbeFeature : Feature {
             }
             result
         }
+    }
+
+    private fun installTextProbe(
+        ctx: FeatureContext,
+        textFilters: List<String>,
+        idFilters: IntArray
+    ) {
+        val setText = runCatching {
+            TextView::class.java.getDeclaredMethod(
+                "setText",
+                CharSequence::class.java,
+                TextView.BufferType::class.java
+            ).apply { isAccessible = true }
+        }.getOrNull() ?: run {
+            ctx.log.info("probe TextView#setText unavailable")
+            return
+        }
+        ctx.hooks.install("probe.text.set", setText, requireVoid = true) { chain ->
+            val result = chain.proceed()
+            runCatching {
+                val cs = chain.args.getOrNull(0) as? CharSequence
+                val view = chain.thisObject as? View ?: return@runCatching
+                val id = view.id
+                val idMatch = idFilters.isNotEmpty() && containsId(idFilters, id)
+                val textMatch = cs != null && textFilters.any { kw -> cs.contains(kw, ignoreCase = true) }
+                val matched = when {
+                    textFilters.isNotEmpty() && idFilters.isNotEmpty() -> idMatch || textMatch
+                    textFilters.isNotEmpty() -> textMatch
+                    else -> idMatch
+                }
+                if (matched) {
+                    val n = textHits.incrementAndGet()
+                    if (n <= MAX_FILTER_LOGS || n % LOG_EVERY == 0) {
+                        val preview = cs?.toString()?.take(120).orEmpty()
+                        ctx.log.info(
+                            "probe setText[$n] id=${idLabel(view, id)} cls=${view.javaClass.name} " +
+                                "text=[$preview] parents=[${parentSummary(view)}]\n${stackOf()}"
+                        )
+                    }
+                }
+            }
+            result
+        }
+    }
+
+    private fun installVisibilityProbe(ctx: FeatureContext, idFilters: IntArray) {
+        val setVis = runCatching {
+            View::class.java.getDeclaredMethod("setVisibility", Integer.TYPE)
+                .apply { isAccessible = true }
+        }.getOrNull() ?: run {
+            ctx.log.info("probe View#setVisibility unavailable")
+            return
+        }
+        ctx.hooks.install("probe.view.visibility", setVis, requireVoid = true) { chain ->
+            val view = chain.thisObject as? View
+            val id = view?.id ?: View.NO_ID
+            val matched = view != null && containsId(idFilters, id)
+            val result = chain.proceed()
+            if (matched && view != null) {
+                runCatching {
+                    val n = visibilityHits.incrementAndGet()
+                    if (n <= MAX_FILTER_LOGS || n % LOG_EVERY == 0) {
+                        val vis = chain.args.getOrNull(0) as? Int
+                        ctx.log.info(
+                            "probe setVisibility[$n] id=${idLabel(view, id)} vis=$vis " +
+                                "cls=${view.javaClass.name} parents=[${parentSummary(view)}]\n${stackOf()}"
+                        )
+                    }
+                }
+            }
+            result
+        }
+    }
+
+    private fun parseIds(tokens: Set<String>): IntArray {
+        val out = ArrayList<Int>(tokens.size)
+        for (raw in tokens) {
+            val s = raw.trim()
+            if (s.isEmpty()) continue
+            val parsed = if (s.startsWith("0x", ignoreCase = true)) {
+                s.substring(2).toLongOrNull(16)?.toInt()
+            } else {
+                s.toLongOrNull()?.toInt()
+            }
+            if (parsed != null && parsed != 0 && parsed != View.NO_ID && parsed !in out) {
+                out += parsed
+            }
+        }
+        return out.toIntArray()
+    }
+
+    private fun containsId(ids: IntArray, target: Int): Boolean {
+        if (target == View.NO_ID) return false
+        for (i in ids.indices) {
+            if (ids[i] == target) return true
+        }
+        return false
+    }
+
+    private fun resName(view: View, id: Int): String {
+        if (id == View.NO_ID || id == 0) return ""
+        return runCatching { view.resources.getResourceEntryName(id) }.getOrDefault("")
+    }
+
+    private fun idLabel(view: View, id: Int): String {
+        if (id == View.NO_ID) return "NO_ID"
+        val hex = "0x${id.toUInt().toString(16)}"
+        val name = resName(view, id)
+        return if (name.isEmpty()) hex else "$hex/$name"
+    }
+
+    private fun parentSummary(view: View): String {
+        val out = ArrayList<String>(3)
+        var cur = view.parent
+        while (cur is View && out.size < 3) {
+            out += "${cur.javaClass.simpleName}(${idLabel(cur, cur.id)})"
+            cur = cur.parent
+        }
+        return out.joinToString(" -> ")
     }
 
     private fun installDialogConstructor(ctx: FeatureContext) {
@@ -247,6 +416,7 @@ class UiProbeFeature : Feature {
 
     private companion object {
         const val MAX_LOGS = 12
+        const val MAX_FILTER_LOGS = 24
         const val LOG_EVERY = 200
         const val SKIP_FRAMES = 2
         const val MAX_FRAMES = 12

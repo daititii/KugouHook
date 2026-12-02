@@ -38,7 +38,7 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── PlayerPromoFeature.kt    播放页/歌单页/蓝牙弹窗/付费拦截层/悬浮球核心跨版本 + 其余布局规则（版本限定）
 │   └── SearchAdFeature.kt       搜索首页 banner 广告（纯反射唯一签名跨版本）
 └── probes/
-    ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe）
+    ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe / ui.probe.text / ui.probe.id）
     ├── RewardProbeFeature.kt    激励视频发奖链路观测探针（reward.probe）
     └── BrowseProbeFeature.kt    「点击浏览 N 秒」链路观测探针（reward.probe）
 ```
@@ -386,8 +386,11 @@ k0#o1(KGMusicWrapper)
 ## 观测探针
 
 `UiProbeFeature` / `RewardProbeFeature` / `BrowseProbeFeature` 只打印不动作，
-由 `cache/kugouhook.flags` 里的 `ui.probe` / `reward.probe` 控制。它们的存在是为了
-"先在日志里看清真实调用，再决定拦哪一处"，而不是靠反编译猜类名。
+由 `cache/kugouhook.flags` 里的 `ui.probe` / `ui.probe.text` / `ui.probe.id` / `reward.probe` 控制。
+它们的存在是为了"先在日志里看清真实调用，再决定拦哪一处"，而不是靠反编译猜类名：
+
+- 其中 `ui.probe.text=关键词,...` 与 `ui.probe.id=0x...,0x...` 支持**不重编译 APK** 就在运行期动态盯住任意文案写入（`TextView#setText`）、布局展开（`LayoutInflater#inflate`）与显隐切换（`View#setVisibility`）。
+- 对于已打开页面的实时 UI 树排查与副作用试错（`uiautomator dump` 在播放页动效下常失败），配合仓库外 `G:\hook_test\frida` 的 `attach` 态脚本（`dump_views.js` / `trace_ui.js` / `try_hide.js`）做现场定位，再用 `rust_ASC` 提炼跨版本唯一锚点落入 Kotlin，而 `UiProbeFeature` 负责冷启动早期链路和无 Frida 环境的兜底观测。
 
 原 `BrowseTaskHooks` 是一条**已验证失效**的路（hook TME SDK 的 `com.qq.e.comm.plugin.util.bu#b(long)`，
 而实际 5 秒门槛在 H5/GDT 侧，实机命中数恒为 0）。该无效代码已从运行时移除，结论留档于此，
@@ -417,12 +420,23 @@ k0#o1(KGMusicWrapper)
 （feature 计时等），全量落文件会让日志无上限增长 —— 实测一次会话到 2.9 MB。
 现在 `debug()` 只进框架日志与 logcat，需要留档时设 `log.debug=1`。
 
-## 广告位总表：19 个位置名
+## 广告位总表：19 / 20 个位置名
 
-这 19 个字符串来自 `q8.d`（`com.kugou.android.ads.ownads`）的构造函数，是宿主自己
-登记的广告位清单。它是目前最可靠的"还有哪些位置"参照，比翻代码猜要准确。
+这些字符串来自宿主自己登记的广告位清单，是"还有哪些位置"最可靠的参照，比翻代码猜要准确。
+定位方式是读登记类的私有构造函数里的 `this.g("...")` 序列。
 
-定位方式：`rust_ASC getclass app.apk q8.d`，看私有构造里的 `this.g("...")` 序列。
+**登记表本身会漂移，两个版本的位数不同：**
+
+| 宿主版本 | 登记类 | 位数 |
+|---|---|---|
+| 20.6.4 / `20649` | `q8.d`（`com.kugou.android.ads.ownads` 下） | 19 |
+| 20.8.8 / `20889` | `ba.d` | **20** |
+
+- 20.8.8 新增 `home_kingkong`、`mine_link`
+- 20.8.8 **移除** `mine_page_under_tab_banner`（20.6.4 有、20.8.8 没有）
+
+所以拿旧版本的位表去当前宿主上对照会漏项。下面这张表以 20.8.8 为基线，20.6.4 特有的
+`mine_page_under_tab_banner` 单列在最后并标注。
 
 ### 覆盖状态
 
@@ -434,8 +448,9 @@ k0#o1(KGMusicWrapper)
 | `search_banner` | 搜索首页 banner | ✅ `SearchAdFeature` |
 | `mobile_live` | 播放页 live 卡片 | ✅ `PlayerAdFeature` |
 | `home_mstc_icon` | 首页动态图标 | ✅ `HomePromoFeature` |
+| `home_kingkong` | 首页金刚区广告（仅 20.8.8 登记） | ⚠️ 未验证 |
+| `mine_link` | 「我的」页运营链接（仅 20.8.8 登记） | ⚠️ 未验证 |
 | `home_op_list` | 首页歌单位 | ⚠️ 未验证 |
-| `mine_page_under_tab_banner` | 「我的」页 tab 下 banner | ⚠️ 未验证 |
 | `task_center_entrance` | 任务中心入口 | ⚠️ 未验证 |
 | `multi_page_pendant` | 多页挂件 | ❌ 未处理 |
 | `multi_page_pendant_playbar_pet` | 播放栏宠物挂件 | ❌ 未处理 |
@@ -447,6 +462,19 @@ k0#o1(KGMusicWrapper)
 | `singer_page_banner` | 歌手页 banner | ❌ 未处理 |
 | `mobile_window` | 全屏弹窗广告 | ❌ 未处理 |
 | `mobile_bottom_tab` | 底部 tab 广告 | ❌ 未处理 |
+| `mine_page_under_tab_banner` | 「我的」页 tab 下 banner | 仅 20.6.4 登记，20.8.8 已移除；未处理 |
+
+### 不在登记表里的运营位
+
+登记表只收广告位，**运营位不在里面**，从这张表出发永远找不到它们。已处理一条：
+
+| 界面 | 锚点 | 模块状态 |
+|---|---|---|
+| 首页听书卡标题右侧「超值开通即享畅听」 | `ProgramBean#canShowLBookVipEntrance(ProgramBean)` | ✅ `LBookCardPromoFeature` |
+
+这条的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
+整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点。详见
+[DEVICE-VERIFICATION.md](DEVICE-VERIFICATION.md)。
 
 ### 请求侧：不要在这些地方拦
 

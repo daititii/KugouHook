@@ -793,3 +793,70 @@ hidden player menu listen prompt row
 - **跨天重置后的完整自然流程**：本轮 `used=9/10`、剩余约 52h，没法在不烧额度的前提下验证
   「剩余 < 900s 自动补」的完整触发。次日 `usedTimes` 归零后需跑一次真实场景。
 - **20.6.4 回归**：设备未回退，本轮改动全在 20.8.8 上验证。
+
+---
+
+## 首页听书卡的「超值开通即享畅听」（2026-12-02）
+
+首页「听书·电台」分组里，推荐卡标题右侧有一条「超值开通即享畅听 ›」。它**不在**
+`q8.d`/`ba.d` 的广告位登记表里，是运营位，所以从广告位总表出发永远找不到它。
+
+### 定位过程（Frida → rust_ASC → 回写）
+
+1. `dump_views.js -a text=超值` 命中 0 条——因为文案是服务端下发的，
+   `LBookVipEntranceData#getOpenButtonText()` 写进来，整包搜不到这几个字。
+2. 改用控件 id（ASCII，不会被控制台编码破坏）：`dump_views.js -a id=0x7f0abaf8`
+   拿到完整祖先链：
+
+   ```
+   KGUITextView(ext1, 0x7f0abaf8)
+    → LBookRecCardVipLayout(h201, 0x7f0ad194, 子节点 5)
+      → TingRecCardHeaderLayout(h1w0, 0x7f0ad18b)
+        → TingRecCardLayoutV2 → TingRecRecyclerView(list) → KG11TingMainPageNested...
+   ```
+
+3. `rust_ASC getclass` 读 `LBookRecCardVipLayout`：`init()` 把三个 TextView 存进
+   `d`/`e`/`f`，`ext1` 是 `d`；`setTextParams()` 在文案含 `{vip_price}` 时会拆成三段
+   分别写 `d`/`e`/`f` —— 这解释了为什么搜字符串一无所获。
+4. `findrefs` 上溯唯一调用点 `ProgramBinder$ProgramViewHolder#q4`，看到宿主**自带**
+   "不展示"分支：
+
+   ```java
+   if (!bean.canShowLBookVipEntrance(bean)) {
+       header.setLBookVipViewGone();     // 宿主自己隐藏
+       bean.setShowEntranceType(-1);
+   } else {
+       vipLayout.setVipEntranceData(...);  // 才是展示
+   }
+   ```
+
+5. `findrefs method setLBookVipViewGone` 只有这一个调用点，说明改判不会波及其它入口。
+
+### 为什么拦判定而不是隐藏控件
+
+`h1w0`（`TingRecCardHeaderLayout`）是**整个卡片头部**，标题、播放全部、倒计时都在里面，
+整体 `GONE` 会把卡片本身搞坏——这正是 AGENTS.md 里「共享容器不要整体 GONE」那条。
+`LBookRecCardVipLayout` 虽然是专用容器，但宿主已经有现成的隐藏分支，让它自己走即可。
+
+### 实测结果
+
+```
+hook installed: vip.ui.lbookCardVipEntrance -> ProgramBean#canShowLBookVipEntrance
+install summary: hooks installed=57 skipped=1 lost=[probe.browse.landingPageCallback]
+hook hit[1]: vip.ui.lbookCardVipEntrance
+suppressed audiobook card VIP entrance (ProgramBean#canShowLBookVipEntrance -> false)
+```
+
+界面复核（`uiautomator dump` 导出的 XML 直接按字节查）：
+
+```
+id/ext1 存在: False
+h201    存在: False
+```
+
+卡片标题、「全部播放」与其它运营位均不受影响。
+
+**未做对照实验**（用户确认 `hook hit` 已足够）。**20.6.4 未上机**：该方法在两版上签名
+完全一致（`canShowLBookVipEntrance(ProgramBean)Z`，20.6.4 的 `getclass` 已核对），
+但设备未回退，因此只在 20.8.8 上验证过。
+

@@ -270,23 +270,27 @@ $apk = 'G:\hook_test\kugou-20649-base.apk'
   按 `aapt2 dump strings` → `aapt2 dump resources` 的顺序反查资源名，再用
   `layout/xxx` 反查布局。资源 ID 在 axml 里是小端 uint32，直接按字节搜比调 aapt2 快得多。
 
-## 定位方法：先观测，再拦截
+## 定位方法：Frida 现场定位 → rust_ASC 提炼锚点 → LSPosed 验收
 
-找广告/弹窗的入口时，**不要靠反编译猜类名**。正确顺序是：
+找新版本或新广告/弹窗入口时，**不要靠改 Kotlin 重编译猜目标，也不要硬等动效卡死的 `uiautomator dump`**。按三段推进：
 
-1. 写 `cache/kugouhook.flags` 内容 `ui.probe=1`，冷启动。
-2. `UiProbeFeature` 会 hook `Dialog.show`、`PopupWindow.showAtLocation`、`SurfaceView` 构造，
-   命中时打印**去掉系统帧的调用栈**——宿主自己的类名和调用链直接出现在日志里。
-3. 按日志里的类名做单类反编译（`rust_ASC getclass`），确认该拦哪一处。
-4. 拦完在界面上肉眼确认，**不要用"日志有 hit"当作成功**。
+1. **阶段 1：Frida `attach` 现场抓入口与副作用（0.2 秒/次，`G:\hook_test\frida`）**
+   - 起常驻守护 `python -u frida_daemon.py`，再用 `run.py -a key=value` 现场查活进程（只 `attach` 避免 `spawn` 延迟和开屏漏抓）：
+     - `js\dump_views.js`：扫 `WindowManagerGlobal.mViews` 按 `text`/`id`/`res`/`cls` 输出完整祖先链与 `resName`；
+     - `js\trace_ui.js`：现场挂/卸 `setText`/`setVisibility`/`inflate`/`dialog` 调用栈探针（`mode=text|vis|inflate|dialog`，`dump=1` 取结果，`clear=1` 卸载）；
+     - `js\try_hide.js`：现场试验藏自身或 `depth=N` 父节点是否会把封面等正常控件一起藏掉（`action=restore` 一键恢复）。
+   - **红线同旧**：不 hook `Activity.onCreate`（`libFireEye-rqd.so` 会 `SIGSEGV`），不调 `Java.enumerateLoadedClassesSync()`；
+     Android 16 + LSPosed 下 `frida_daemon.py` 已内置 JVMTI 内存屏蔽并统一走 `Java.performNow`（避免 `EnsurePluginLoaded("libopenjdkjvmti.so")` 触发 `access violation`），脚本侧切主线程用纯 Java `Handler(Looper.getMainLooper()).post` 而不用会插 `epoll_wait` 钩子的 `Java.scheduleOnMainThread`。
+2. **阶段 2：`rust_ASC` 升格为跨版本锚点**
+   - 拿到宿主类名/方法名后，用 `rust_ASC getclass` 读源码，再在多个宿主 APK 上用 `findrefs string / impl / method` 找 Tier 2 唯一签名或 Tier 3 全 DEX 唯一字符串锚点。
+   - **如果已经知道界面上的文案，也可以直接先跑 `findrefs string "<文案>"`**（例如「免费领会员」直接拿到埋点或业务类，几秒排除伪线索）。
+3. **阶段 3：落进 Kotlin + LSPosed 冷启动/无 Frida 兜底**
+   - 开屏与冷启动早期 1~2 秒链路，以及设备未跑 `frida-server` 时，用 `cache/kugouhook.flags` 运行期开关触发内置探针（无需重编 APK）：
+     - `ui.probe=1`：通用弹窗、`PopupWindow`、`WindowManager.addView`、`SurfaceView` 探针；
+     - `ui.probe.text=关键词1,关键词2` / `ui.probe.id=0x7f0a...,0x7f0a...`：动态过滤 `TextView#setText`、`LayoutInflater#inflate` 与 `View#setVisibility` 并打去系统帧后的调用栈。
+   - 拦完后用 `kugouhook.audit` + 界面肉眼确认，**不要用"日志有 hit"当作成功**。
 
-反过来也成立：**如果你已经知道界面上的文案，先试 `findrefs string "<文案>"`。**
-「免费领会员」就是这么一步定位的——直接拿到 `Lcom/kugou/framework/statistics/easytrace/b;-><clinit>`，
-展开看完整串是「试听弹窗-免费领会员入口」，说明那是埋点 key，不是页面文案。
-
-这一步能省掉几轮"猜错→重编译→装机→没命中"的循环。
-
-Frida 脚本已移出本仓库，存在 `G:\hook_test\frida`，不进 git，仅为历史参考。
+Frida 脚本已移出本仓库，存在 `G:\hook_test\frida`，不进 git，仅供本地逆向调试使用。
 
 ## 不许做的事
 
