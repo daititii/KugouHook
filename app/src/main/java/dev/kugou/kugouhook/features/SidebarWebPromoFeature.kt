@@ -4,27 +4,28 @@ import android.os.Handler
 import android.os.Looper
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
+import dev.kugou.kugouhook.runtime.HostProfile
 import dev.kugou.kugouhook.targets.KugouTargets
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 播放页右滑的「听歌回忆」侧栏 H5 里两块推广：
+ * 播放页右滑的「听歌回忆」侧栏 H5 里推广块隐藏。
  *
- * - 「歌曲权益推荐」三行（蝰蛇母带 2.0 音质 / 纯净人声音效 / 下载歌曲），各带「使用」「下载」按钮；
- * - 今日听歌卡片里那颗「1.5 倍加速」黄色药丸。
+ * 这一页整块是 H5（`activity.kugou.com/sidebar/v-<build>/index.html`），装在专用宿主
+ * `PlayerLeftSlideWebFragment` 的 X5/TBS `WebView` 中；React 渲染的 DOM 不在 Android View
+ * 树里，必须通过 `evaluateJavascript` 注入声明式 CSS 与观察者脚本隐藏：
+ * - 「歌曲权益推荐」标题（`SongMemoryCard_sectionLabel` / `SongMemoryCard_heroTitle` 变体）与三行容器
+ *   `[data-module="sound_quality_effect"]`（清完若仅剩空壳则可逆折叠 `[data-module="song_memory"]`）
+ * - 今日听歌卡片里的「1.5 倍加速」黄色药丸
+ * - 用户名旁的 VIP 徽标（`UserListenCard_vipIconWrap` / `img[alt="VIP"]`）
+ * - 「单曲购买 · 购买单曲，永久拥有 / 去购买」所在 `section`
  *
- * 这一页整块是 H5（`activity.kugou.com/sidebar/v-<build>/index.html`），两块都在 React 渲染的
- * DOM 里，视图树里没有对应控件——`dump_views` 按文案全文匹配命中 0，
- * `WebView` 又是 X5/TBS 体系（不是 `android.webkit.WebView` 的子类），所以只能注入 JS。
- *
- * 定位用**文案**而不是类名：打包出来的类名带哈希（`SongMemoryCard_card__2TZmJ`），
- * 每次发版都变；文案是稳定的。
- *
- * 隐藏范围是量过的（这块卡片 `SongMemoryCard_card` 的子节点）：
- * `[0] svg` `[1] 歌曲回忆标题` `[2] 统计` `[3] h3 歌曲权益推荐` `[4] data-module=sound_quality_effect`，
- * 所以只藏 `[3]` 和 `[4]`，前面的「歌曲回忆」保留。
+ * 相比对全局 `WebView#loadUrl` 盲等 1200ms，这里直接挂在专用宿主 `PlayerLeftSlideWebFragment` 上：
+ * - `onPageFinishedSendApm()`：H5 文档就绪时由 `@JavascriptInterface` 线程触发，切回主线程注入；
+ * - `onPageSelectedAfterAnimation(MenuCard, int, int)`：侧栏滑开（`arg2 == 0`）时幂等补注，
+ *   兼顾弱网延迟就绪与切歌后重刷。
  */
 class SidebarWebPromoFeature : Feature {
 
@@ -33,164 +34,209 @@ class SidebarWebPromoFeature : Feature {
     private val seen = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
-        val x5 = ctx.resolver.findClass(KugouTargets.V20889.X5_WEBVIEW)
-        if (x5 == null) {
-            ctx.hooks.reportLoss("web.sidebarPromo", "${KugouTargets.V20889.X5_WEBVIEW} not found")
+        val hookId = "web.sidebarPromo"
+        val fragmentClass = ctx.resolver.findClass(KugouTargets.V20889.SIDEBAR_FRAGMENT)
+        if (fragmentClass == null) {
+            if (ctx.profile == HostProfile.V20649) {
+                ctx.log.info(
+                    "${KugouTargets.V20889.SIDEBAR_FRAGMENT} not present on ${ctx.hostVersionCode} " +
+                        "(new in 20.8.8)"
+                )
+            } else {
+                ctx.hooks.reportLoss(hookId, "${KugouTargets.V20889.SIDEBAR_FRAGMENT} not found")
+            }
             return
         }
-        val base = ctx.resolver.findClass(KugouTargets.V20889.BASE_WEBVIEW)
 
-        val loaders = ArrayList<Method>()
-        for (owner in listOfNotNull(x5, base)) {
-            for (method in owner.declaredMethods) {
-                if (Modifier.isStatic(method.modifiers)) continue
-                if (method.name != "loadUrl") continue
-                val types = method.parameterTypes
-                if (types.isEmpty() || types[0] != String::class.java) continue
-                if (loaders.none { it == method }) loaders += method
-            }
+        val x5WebView = ctx.resolver.findClass(KugouTargets.V20889.X5_WEBVIEW)
+        val valueCallback = ctx.resolver.findClass(KugouTargets.V20889.X5_VALUE_CALLBACK)
+        val getWebView = runCatching {
+            fragmentClass.getMethod(KugouTargets.V20889.SIDEBAR_GET_WEBVIEW)
+                .apply { isAccessible = true }
+        }.getOrNull()
+        val evaluateJs = if (x5WebView != null && valueCallback != null) {
+            runCatching {
+                x5WebView.getMethod(
+                    "evaluateJavascript",
+                    String::class.java,
+                    valueCallback
+                ).apply { isAccessible = true }
+            }.getOrNull()
+        } else {
+            null
         }
-        if (loaders.isEmpty()) {
-            ctx.hooks.reportLoss("web.sidebarPromo", "WebView#loadUrl(String) not found")
+        if (getWebView == null || evaluateJs == null) {
+            ctx.hooks.reportLoss(hookId, "sidebar WebView#evaluateJavascript unavailable")
             return
         }
 
         val main = Handler(Looper.getMainLooper())
-        val mark = KugouTargets.V20889.SIDEBAR_URL_MARK
-
-        for (loader in loaders) {
-            val hookId = "web.sidebarPromo.loadUrl"
-            ctx.hooks.install(hookId, loader, requireVoid = true) { chain ->
+        val onPageFinished = fragmentClass.declaredMethods.firstOrNull { method ->
+            !Modifier.isStatic(method.modifiers) &&
+                method.returnType == java.lang.Void.TYPE &&
+                method.parameterCount == 0 &&
+                method.name == KugouTargets.V20889.SIDEBAR_PAGE_FINISHED
+        }
+        if (onPageFinished == null) {
+            ctx.hooks.reportLoss(
+                "$hookId.pageFinished",
+                "${KugouTargets.V20889.SIDEBAR_PAGE_FINISHED}() not found"
+            )
+        } else {
+            onPageFinished.isAccessible = true
+            ctx.hooks.install("$hookId.pageFinished", onPageFinished, requireVoid = true) { chain ->
                 val result = chain.proceed()
-                val url = chain.args.firstOrNull() as? String
-                if (url != null && url.contains(mark) && !url.startsWith("javascript:")) {
-                    val self = chain.thisObject
-                    if (self != null) {
-                        if (seen.compareAndSet(false, true)) {
-                            ctx.log.info("sidebar web promo hide armed (${url.take(80)})")
-                        }
-                        // 页面是异步渲染的，稍等再注入；注入脚本自己带 MutationObserver 兜后续渲染
-                        main.postDelayed(
-                            { runCatching { evaluate(self, HIDE_SCRIPT) } },
-                            INJECT_DELAY_MS
-                        )
-                    }
+                val fragment = chain.thisObject
+                if (fragment != null) {
+                    // processHTML -> onPageFinishedSendApm 跑在 JSBridge 后台线程，X5 必须回主线程调
+                    main.post { inject(ctx, fragment, getWebView, evaluateJs) }
+                }
+                result
+            }
+        }
+
+        val onPageVisible = fragmentClass.declaredMethods.firstOrNull { method ->
+            !Modifier.isStatic(method.modifiers) &&
+                method.returnType == java.lang.Void.TYPE &&
+                method.parameterCount == 3 &&
+                method.parameterTypes[1] == Integer.TYPE &&
+                method.parameterTypes[2] == Integer.TYPE &&
+                method.name == KugouTargets.V20889.SIDEBAR_PAGE_SELECTED
+        }
+        if (onPageVisible != null) {
+            onPageVisible.isAccessible = true
+            ctx.hooks.install("$hookId.pageVisible", onPageVisible, requireVoid = true) { chain ->
+                val result = chain.proceed()
+                val fragment = chain.thisObject
+                if (fragment != null && chain.args.getOrNull(2) == 0) {
+                    main.post { inject(ctx, fragment, getWebView, evaluateJs) }
                 }
                 result
             }
         }
     }
 
-    /** X5 的 `evaluateJavascript(String, ValueCallback)`，回调传 null 即可。 */
-    private fun evaluate(target: Any, script: String) {
-        val method = target.javaClass.methods.firstOrNull {
-            it.name == "evaluateJavascript" &&
-                it.parameterTypes.size == 2 &&
-                it.parameterTypes[0] == String::class.java
-        } ?: return
-        method.isAccessible = true
-        method.invoke(target, script, null)
+    private fun inject(
+        ctx: FeatureContext,
+        fragment: Any,
+        getWebView: Method,
+        evaluateJs: Method
+    ) {
+        runCatching {
+            val webView = getWebView.invoke(fragment) ?: return@runCatching
+            evaluateJs.invoke(webView, HIDE_SCRIPT, null)
+            if (seen.compareAndSet(false, true)) {
+                ctx.log.info("sidebar web promo hide injected (PlayerLeftSlideWebFragment)")
+            }
+        }
     }
 
     private companion object {
-        const val INJECT_DELAY_MS = 1200L
-
         /**
-         * 按文案找节点并隐藏。类名带哈希、会随发版变，文案不会。
-         *
-         * - 「歌曲权益推荐」：标题（两个变体分别是 `h3.SongMemoryCard_sectionLabel` 与
-         *   `div.SongMemoryCard_heroTitle`，按组件名前缀一起选）+ 紧跟的
-         *   `data-module="sound_quality_effect"` 三行容器；前面的「歌曲回忆」标题与统计不受影响。
-         * - 「1.5 倍加速」：从文案往上找最近的 `role="button"` 药丸整体隐藏。
-         * - 用户名那一行的 VIP 徽标：它是张图（`img[alt="VIP"]`，DOM 里没有文字），
-         *   按 CSS module 的组件名前缀 `UserListenCard_vipIconWrap` 选外层再隐藏；
-         *   只有哈希后缀会变，前缀是文件名派生出来的，跨版本稳定。
-         * - `SongMemoryCard` 的空壳：权益块清完后卡片只剩 18px 内边距，按整卡高度判断，
-         *   连 `[data-module="song_memory"]` 容器一起收掉（有「歌曲回忆」统计时高度够大，不触发）。
-         * - 「单曲购买 · 购买单曲，永久拥有 / 去购买」：在 `SingerMemoryCard` 里，藏它所在的 `section`。
-         *
-         * React 一次渲染会产生成百上千次 mutation，所以观察者必须**合并触发**；
-         * 早先版本按"跑满 60 次就断开"写，结果初始挂载就把次数烧穿，歌曲数据到达后
-         * 再渲染出来的区块没人管了（真机上就是这样复现的）。现在的做法：
-         * 观察者常驻 + 120ms 合并 + 前 60 秒每秒兜底轮询 + `pagehide` 时释放。
+         * 声明式样式优先 + 合并观察者兜底动态文案：
+         * - 先注入 `<style id="__kgSidebarPromoCss">`，属性/类名前缀确定的节点首帧即生效、不闪烁；
+         * - 需要按 `textContent` 判断的节点（标题变体、1.5 倍加速药丸、单曲购买 section）在 120ms
+         *   合并的 `MutationObserver`（`childList` + `subtree` + `characterData`）里隐藏，不做 60 秒轮询；
+         * - 空壳折叠不用 `getBoundingClientRect()`（避免强制回流与慢网下永久误藏），改为仅当卡片内确实
+         *   存在被清掉的推广块且剩余子元素无可见文本时折叠，并在数据补齐时自动恢复显示。
          */
         val HIDE_SCRIPT = """
             (function () {
+              function ensureCss() {
+                if (document.getElementById('__kgSidebarPromoCss')) return;
+                var target = document.head || document.documentElement;
+                if (!target) return;
+                var style = document.createElement('style');
+                style.id = '__kgSidebarPromoCss';
+                style.textContent = '[data-module="sound_quality_effect"],[class*="UserListenCard_vipIconWrap"],img[alt="VIP"]{display:none !important;}';
+                target.appendChild(style);
+              }
               if (window.__kgSidebarPromo) { window.__kgSidebarPromo(); return 'refresh'; }
               var pending = false;
               var stopped = false;
               var observer = null;
-              var timer = null;
+              function markHidden(el) {
+                if (!el) return;
+                el.style.display = 'none';
+                el.setAttribute('data-kg-hidden', '1');
+              }
               function hide() {
+                ensureCss();
                 var i, all;
-                // 「歌曲权益推荐」标题：页面有两个变体，标签类型和类名都不一样——
-                // 有「歌曲回忆」时是 h3.SongMemoryCard_sectionLabel，只剩权益时是
-                // div.SongMemoryCard_heroTitle。按组件名前缀一起选，再用文本确认。
-                // 用 textContent 而不是 innerText：后者会强制 layout，这段每 120ms 跑一次。
                 all = document.querySelectorAll(
                   '[class*="SongMemoryCard_heroTitle"],[class*="SongMemoryCard_sectionLabel"]');
                 for (i = 0; i < all.length; i++) {
                   if ((all[i].textContent || '').replace(/\s+/g, '') !== '歌曲权益推荐') continue;
-                  all[i].style.display = 'none';
+                  markHidden(all[i]);
                   var head = all[i].parentElement;
                   if (head && (head.textContent || '').replace(/\s+/g, '') === '歌曲权益推荐') {
-                    head.style.display = 'none';
+                    markHidden(head);
                   }
                 }
-                // 三行权益的容器本身带 data-module，直接按属性藏，不依赖它在 DOM 里的位置
-                all = document.querySelectorAll('[data-module="sound_quality_effect"]');
-                for (i = 0; i < all.length; i++) all[i].style.display = 'none';
-                // 用户名那一行的 VIP 徽标（图片，无文字）：CSS module 只哈希后缀，
-                // 组件名前缀 `UserListenCard_vipIconWrap` 是稳定的
-                all = document.querySelectorAll('[class*="UserListenCard_vipIconWrap"]');
-                for (i = 0; i < all.length; i++) all[i].style.display = 'none';
                 all = document.querySelectorAll('img[alt="VIP"]');
                 for (i = 0; i < all.length; i++) {
-                  var wrap = all[i], wg = 0, wrapped = false;
+                  var wrap = all[i], wg = 0;
                   while (wrap && wg < 4) {
                     if (wrap.getAttribute && wrap.getAttribute('role') === 'button') {
-                      wrap.style.display = 'none';
-                      wrapped = true;
+                      markHidden(wrap);
                       break;
                     }
                     wrap = wrap.parentElement;
                     wg++;
                   }
-                  if (!wrapped) all[i].style.display = 'none';
                 }
-                // 「1.5 倍加速」药丸：文案定位 → 最近的 role=button（用 textContent，不触发布局）
                 all = document.querySelectorAll('span');
                 for (i = 0; i < all.length; i++) {
                   if ((all[i].textContent || '').replace(/\s+/g, '') !== '1.5倍加速') continue;
                   var node = all[i], guard = 0;
                   while (node && guard < 5) {
-                    if (node.getAttribute && node.getAttribute('role') === 'button') { node.style.display = 'none'; break; }
+                    if (node.getAttribute && node.getAttribute('role') === 'button') {
+                      markHidden(node);
+                      break;
+                    }
                     node = node.parentElement;
                     guard++;
                   }
                 }
-                // 权益块清完后，整张卡只剩一层 18px 空壳（只剩内边距），连容器一起收掉；
-                // 有「歌曲回忆」统计时卡高明显超过阈值，不会被误伤。
-                all = document.querySelectorAll('[data-module="song_memory"]');
-                for (i = 0; i < all.length; i++) {
-                  var memCard = all[i].querySelector('[class*="SongMemoryCard_card"]');
-                  if (!memCard) continue;
-                  if (memCard.getBoundingClientRect().height <= 24) all[i].style.display = 'none';
-                }
-                // 「单曲购买 · 购买单曲，永久拥有 / 去购买」：整段 section 藏掉
                 var wraps = document.querySelectorAll('[class*="SingerMemoryCard_wrap"]');
                 for (i = 0; i < wraps.length; i++) {
                   var nodes = wraps[i].querySelectorAll('div,span,h1,h2,h3');
                   for (var n2 = 0; n2 < nodes.length; n2++) {
                     if ((nodes[n2].textContent || '').replace(/\s+/g, '') !== '单曲购买') continue;
                     var section = nodes[n2].closest ? nodes[n2].closest('section') : null;
-                    (section || nodes[n2]).style.display = 'none';
+                    markHidden(section || nodes[n2]);
                     break;
                   }
                 }
+                all = document.querySelectorAll('[data-module="song_memory"]');
+                for (i = 0; i < all.length; i++) {
+                  var mod = all[i];
+                  var memCard = mod.querySelector('[class*="SongMemoryCard_card"]');
+                  if (!memCard) continue;
+                  var hadPromo = !!memCard.querySelector('[data-module="sound_quality_effect"],[data-kg-hidden="1"]');
+                  var hasVisibleContent = false;
+                  var kids = memCard.children;
+                  for (var k = 0; k < kids.length; k++) {
+                    var kid = kids[k];
+                    if ((kid.tagName || '').toLowerCase() === 'svg') continue;
+                    if (kid.style && kid.style.display === 'none') continue;
+                    if (kid.getAttribute && kid.getAttribute('data-module') === 'sound_quality_effect') continue;
+                    if ((kid.textContent || '').replace(/\s+/g, '').length > 0) {
+                      hasVisibleContent = true;
+                      break;
+                    }
+                  }
+                  if (hadPromo && !hasVisibleContent) {
+                    mod.style.display = 'none';
+                    mod.setAttribute('data-kg-empty-shell', '1');
+                  } else if (hasVisibleContent && mod.getAttribute('data-kg-empty-shell') === '1') {
+                    mod.style.display = '';
+                    mod.removeAttribute('data-kg-empty-shell');
+                  }
+                }
               }
-              // React 一次渲染会产生成百上千次 mutation，必须合并，否则会把观察者烧穿
               function schedule() {
+                ensureCss();
                 if (pending || stopped) return;
                 pending = true;
                 setTimeout(function () { pending = false; if (!stopped) hide(); }, 120);
@@ -199,19 +245,15 @@ class SidebarWebPromoFeature : Feature {
               hide();
               if (window.MutationObserver && document.documentElement) {
                 observer = new MutationObserver(schedule);
-                observer.observe(document.documentElement, { childList: true, subtree: true });
+                observer.observe(document.documentElement, {
+                  childList: true,
+                  subtree: true,
+                  characterData: true
+                });
               }
-              // 兜底：有些重渲染不触发 childList，前 60 秒每秒再兜一遍
-              var ticks = 0;
-              timer = setInterval(function () {
-                ticks++;
-                hide();
-                if (ticks >= 60) { clearInterval(timer); timer = null; }
-              }, 1000);
               window.addEventListener('pagehide', function () {
                 stopped = true;
                 if (observer) { observer.disconnect(); observer = null; }
-                if (timer) { clearInterval(timer); timer = null; }
               }, false);
               return 'installed';
             })()

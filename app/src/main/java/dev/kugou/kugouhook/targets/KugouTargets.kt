@@ -183,6 +183,18 @@ object KugouTargets {
     }
 
     /**
+     * 广告位登记表与它的曝光/点击上报口。
+     *
+     * 所有位的曝光/点击最终都走登记表的静态 3 参上报方法（`q8.d#m` / `ba.d#n(slot, id, entity)`，
+     * `mobile_bottom_tab` 例外，它走 `t7.a` 的 `AdSysUnionEntity`），`SlotProbeFeature` 按签名匹配。
+     * 因此用它做"实际出没哪些位"的统计口径，比读静态登记表可靠。
+     */
+    object AdSlots {
+        const val REGISTRY_V20649 = "q8.d"
+        const val REGISTRY_V20889 = "ba.d"
+    }
+
+    /**
      * 歌手页顶部那个自动左右轮播（`AutoHorizontalRecyclerView`）里的推广页。
      *
      * 轮播的第一页是「你已收听 TA 的歌曲 N%」这类统计（`SingerMemoryResult`），
@@ -194,20 +206,8 @@ object KugouTargets {
      * `gl2.b.f` → `SingerPageBannerResult.data` → `DataBean.ads`（`java.util.List`）。
      * 因此不用按版本写常量，按"参数类型里有 SingerPageBannerResult 字段"来找绑定方法即可。
      */
-    /**
-     * 广告位登记表与它的曝光/点击上报口。
-     *
-     * 所有位的曝光/点击最终都走 `#n(slot, id, entity)` 这一个静态方法
-     * （`mobile_bottom_tab` 例外，它走 `t7.a` 的 `AdSysUnionEntity`）。
-     * 因此用它做"实际出没哪些位"的统计口径，比读静态登记表可靠。
-     */
-    object AdSlots {
-        const val REGISTRY_V20649 = "q8.d"
-        const val REGISTRY_V20889 = "ba.d"
-        const val REPORT_METHOD = "n"
-    }
-
-    object SingerDetail {        const val VIEW = "com.kugou.android.netmusic.bills.singer.detail.ui.view.c"
+    object SingerDetail {
+        const val VIEW = "com.kugou.android.netmusic.bills.singer.detail.ui.view.c"
         const val PAGE_BANNER =
             "com.kugou.android.netmusic.bills.singer.detail.data.SingerPageBannerResult"
         const val PAGE_BANNER_DATA =
@@ -231,7 +231,8 @@ object KugouTargets {
         const val AI_SUBMIT_ROW_ID = 0x7f0a6cd0 // id/v9z，layout/f10 的根
     }
 
-    object PlayerPromo {        const val MINI_PLAYER_RENDERER = "uc.l0"
+    object PlayerPromo {
+        const val MINI_PLAYER_RENDERER = "uc.l0"
         const val MINI_PLAYER_CONTACT = "com.kugou.framework.musicfees.vip.contact.e"
         const val MINI_PLAYER_PARAMS = "uc.r0"
         const val MINI_PLAYER_TEXT = "com.kugou.framework.musicfees.vip.contact.d"
@@ -491,13 +492,23 @@ object KugouTargets {
          * 「1.5 倍加速」都是在 React 里渲染的 DOM，**视图树里没有对应控件**
          * （`dump_views` 按文案全文匹配命中 0），只能注入 JS 按文案去掉。
          *
-         * 容器用的 `WebView` 是 X5/TBS：`com.kugou.common.widget.BaseWebView`
-         * 继承 `com.tencent.smtt.sdk.WebView`，而它**不是** `android.webkit.WebView`
-         * 的子类（FrameLayout 体系），且所有方法必须在主线程调用。
+         * 专用宿主是 [SIDEBAR_FRAGMENT]（`PlayerLeftSlideWebFragment`，20.6.4 无此类）：
+         * - [SIDEBAR_PAGE_FINISHED]（`onPageFinishedSendApm()`）在页面加载完成、设置 `pageReady`
+         *   并刷新待执行脚本时调用（由 `@JavascriptInterface JavaWebExternal#processHTML` 线程触发）；
+         * - [SIDEBAR_PAGE_SELECTED]（`onPageSelectedAfterAnimation(MenuCard, int, int)`）在侧栏滑开
+         *   （`arg2 == 0`）时触发，用作切歌或重现时的幂等兜底。
+         *
+         * 容器用的 `WebView` 是 X5/TBS `com.tencent.smtt.sdk.WebView`——**不是** `android.webkit.WebView`
+         * 的子类（FrameLayout 体系），且 `getWebView()` / `evaluateJavascript()` 必须在主线程调用。
          */
-        const val SIDEBAR_URL_MARK = "activity.kugou.com/sidebar/"
+        const val SIDEBAR_FRAGMENT =
+            "com.kugou.android.app.player.musicpage.slide.PlayerLeftSlideWebFragment"
+        const val SIDEBAR_PAGE_FINISHED = "onPageFinishedSendApm"
+        const val SIDEBAR_PAGE_SELECTED = "onPageSelectedAfterAnimation"
+        const val SIDEBAR_GET_WEBVIEW = "getWebView"
         const val X5_WEBVIEW = "com.tencent.smtt.sdk.WebView"
-        const val BASE_WEBVIEW = "com.kugou.common.widget.BaseWebView"    }
+        const val X5_VALUE_CALLBACK = "com.tencent.smtt.sdk.ValueCallback"
+    }
 
     object Probes {
         const val REWARD_ORCHESTRATOR =

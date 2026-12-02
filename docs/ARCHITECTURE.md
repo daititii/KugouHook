@@ -36,11 +36,18 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── HomePromoFeature.kt      推荐页网赚 icon 跨版本 + 其余角标/运营槽位（版本限定）
 │   ├── MinePromoFeature.kt      「我的」页下拉动画与装扮运营图跨版本 + 其余角标/卡片（版本限定）
 │   ├── PlayerPromoFeature.kt    播放页/歌单页/蓝牙弹窗/付费拦截层/悬浮球核心跨版本 + 其余布局规则（版本限定）
-│   └── SearchAdFeature.kt       搜索首页 banner 广告（纯反射唯一签名跨版本）
+│   ├── SearchAdFeature.kt       搜索首页 banner 广告（纯反射唯一签名跨版本）
+│   ├── LBookCardPromoFeature.kt 首页听书卡标题右侧开通入口（唯一签名跨版本）
+│   ├── VanityNumberGuideFeature.kt 昵称右侧「靓」号引导徽标（20.8.8 新增，按图片加载方法签名适配）
+│   ├── MineFreeListenCardFeature.kt 「我的」页全天免费听卡（20.8.8 新增，proceed 后藏专用容器 czy0）
+│   ├── SidebarWebPromoFeature.kt 播放页「听歌回忆」侧栏 H5 推广清理（hook PlayerLeftSlideWebFragment 注入 CSS/JS）
+│   ├── SingerPageBannerFeature.kt 歌手页轮播 singer_page_banner 推广页（按字段类型清空 ads）
+│   └── PlaylistAiSubmitPromoFeature.kt 歌单详情页「AI工具投稿赚赏金」引导条（布局 id/v9z 按页隐藏）
 └── probes/
     ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe / ui.probe.text / ui.probe.id）
     ├── RewardProbeFeature.kt    激励视频发奖链路观测探针（reward.probe）
-    └── BrowseProbeFeature.kt    「点击浏览 N 秒」链路观测探针（reward.probe）
+    ├── BrowseProbeFeature.kt    「点击浏览 N 秒」链路观测探针（reward.probe）
+    └── SlotProbeFeature.kt      广告位实际出没统计探针（ad.probe.slots，按签名挂登记表上报口）
 ```
 
 分层职责：`KugouModule` 负责**什么时候**装，`targets/KugouTargets` 负责**目标在哪里**，`features/*` 与 `probes/*` 负责**改什么/看什么**，`runtime/*` 负责**装得上、退得掉、装不上都说得清楚**。
@@ -466,7 +473,7 @@ k0#o1(KGMusicWrapper)
 
 ### 不在登记表里的运营位
 
-登记表只收广告位，**运营位不在里面**，从这张表出发永远找不到它们。已处理两条：
+登记表只收广告位，**运营位不在里面**，从这张表出发永远找不到它们。已处理四条：
 
 | 界面 | 锚点 | 模块状态 |
 |---|---|---|
@@ -475,14 +482,15 @@ k0#o1(KGMusicWrapper)
 | 「我的」页免费听卡（免费听 / 剩余分钟 / 进度 / 查看详情） | `mine.tile.h#Sa(h$e)` → 卡片根 `id/czy0` | ✅ `MineFreeListenCardFeature` |
 | 歌单详情页「歌单品味不错，用AI工具投稿赚赏金」 | 布局 `layout/f10` 根 `id/v9z`；页面 `FragmentViewPlaylist*#c` 后按 id 收 | ✅ `PlaylistAiSubmitPromoFeature` |
 
-第二条的代码名叫 `VanityNumber`（不是 `fancy`/`lianghao`），20.6.4 里整个
+「首页听书卡开通入口」的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
+整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点；`ProgramBean#canShowLBookVipEntrance`
+签名在 20.6.4 与 20.8.8 上完全一致，返回 false 即走宿主自带隐藏分支。
+
+「靓号引导徽标」的代码名叫 `VanityNumber`（不是 `fancy`/`lianghao`），20.6.4 里整个
 `com.kugou.common.useraccount.widget.VanityNumber*` 包都不存在，是 20.8.8 新增的。
 首页 `QuickItemViewBinder$QuickItemViewHolder#E6` 与「我的」页 `lv.eg#M` 各自调
 `ot0.g$a#a(View,long)` 建同一个 `ot0.g`（`VanityNumberGuideContact`）容器，
-容器里放的就是布局预置的 `id/i_m1` 那个视图，所以拦视图自己一处覆盖两页。
-
-这条的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
-整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点。详见
+容器里放的就是布局预置的 `id/i_m1` 那个视图，所以拦视图自己一处覆盖两页。详见
 [DEVICE-VERIFICATION.md](DEVICE-VERIFICATION.md)。
 
 ### 第三类载体：H5 侧栏（视图树里根本没有这些控件）
@@ -491,24 +499,27 @@ k0#o1(KGMusicWrapper)
 整页是一个 React 打包的 H5，装在 **X5/TBS** 的 `com.kugou.common.widget.BaseWebView` 里。
 判别特征很硬：`dump_views` 按文案全文匹配命中 **0**，`uiautomator` 也只抓到底层播放页；
 而 `BaseWebView` 继承的是 `com.tencent.smtt.sdk.WebView`——**不是** `android.webkit.WebView`
-的子类（FrameLayout 体系），所有方法还必须在主线程调用。
+的子类（FrameLayout 体系），且 `getWebView()` / `evaluateJavascript()` 必须在主线程调用。
 
-已处理：`SidebarWebPromoFeature`。拦 `WebView#loadUrl`，只对 `activity.kugou.com/sidebar/`
-的地址延迟 1.2s 注入一段 JS，按**文案**（不是类名——类名带打包哈希，如
-`SongMemoryCard_card__2TZmJ`，每次发版都变）隐藏：
+已处理：`SidebarWebPromoFeature`。不再对全局 `WebView#loadUrl` 盲等 1200ms，而是直接挂在专用宿主
+`PlayerLeftSlideWebFragment`（20.6.4 无此类）的两个生命周期入口：
+- `onPageFinishedSendApm()`：H5 文档加载就绪时由 `@JavascriptInterface JavaWebExternal#processHTML` 线程触发，切回主线程注入；
+- `onPageSelectedAfterAnimation(MenuCard, int, int)`：侧栏滑开（`arg2 == 0`）时幂等补注，兜住弱网延迟就绪与切歌后重刷。
+
+注入内容采用「声明式 `<style>` 优先 + 合并 `MutationObserver` 按文案兜底」，按**文案与组件名前缀**
+（不写死带打包哈希的完整类名，如 `SongMemoryCard_card__2TZmJ`）隐藏：
 
 | 界面 | 隐藏范围 |
 |---|---|
 | 「歌曲权益推荐」标题 | 两个变体各一个类名前缀：`SongMemoryCard_sectionLabel`（有回忆统计时）/ `SongMemoryCard_heroTitle`（只剩权益时），再用文本确认 |
-| 权益三行 | `[data-module="sound_quality_effect"]` 整块（不依赖行数与顺序） |
-| 权益块空壳 | 清完后卡片只剩 18px 内边距，按整卡高度 ≤24px 判断，连 `[data-module="song_memory"]` 容器一起收 |
-| 「1.5 倍加速」药丸 | 文案定位 → 最近的 `role="button"`；另有 `[data-module="vip_growth"]` 兜底 |
-| 用户名旁 VIP 徽标 | 图片无文字：`[class*="UserListenCard_vipIconWrap"]` + `img[alt="VIP"]` |
+| 权益三行 | `<style>` 声明 `[data-module="sound_quality_effect"]` 首帧隐藏（不依赖行数与顺序） |
+| 权益块空壳 | 不用 `getBoundingClientRect()`（避免强制回流与慢网下误藏），仅在确认卡片内清除了推广块且其余子节点无可见文本时可逆折叠 `[data-module="song_memory"]` |
+| 「1.5 倍加速」药丸 | 文案定位 → 最近的 `role="button"` |
+| 用户名旁 VIP 徽标 | 图片无文字：`<style>` 隐藏 `[class*="UserListenCard_vipIconWrap"]` 与 `img[alt="VIP"]` 并向上藏外层 `role="button"` |
 | 「单曲购买 / 去购买」 | 藏它所在的 `section`（`SingerMemoryCard` 内） |
 
-注入脚本的观察者**常驻但合并触发**（120ms），另有前 60 秒每秒兜底轮询，`pagehide` 时释放。
-早先写成"跑满 60 次就断开"，结果 React 初始挂载的 mutation 就把次数烧穿，
-歌曲数据到达后重渲染出来的区块没人管（真机复现）。同一页面重复注入靠 `window.__kgSidebarPromo` 去重。
+注入脚本通过 `window.__kgSidebarPromo` 去重，观察者按 `{ childList: true, subtree: true, characterData: true }`
+以 120ms 合并触发（不再使用 60 秒 `setInterval` 轮询），并在 `pagehide` 时断开释放。
 
 页面由服务端 `switchConfig` 的 21 个开关驱动，与本组规则直接相关的四个：
 `showSongBenefits`（权益块）、`showUserSpeedBtn`（加速药丸）、`showUserVip`（VIP 徽标）、
