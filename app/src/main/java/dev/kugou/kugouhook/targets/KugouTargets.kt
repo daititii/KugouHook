@@ -434,7 +434,22 @@ object KugouTargets {
         const val MINE_FREE_MODE_TILE_PARAM = "com.kugou.android.app.mine.tile.h\$e"
         const val MINE_FREE_MODE_BIND_METHOD = "Sa"
         const val MINE_FREE_LISTEN_CARD_ID = 0x7f0aa62e // id/czy0
-    }
+
+        /**
+         * 播放页右滑出来的「听歌回忆」侧栏，是一整个 H5：
+         * `https://activity.kugou.com/sidebar/v-<build>/index.html?…&mixsongid=&singerid=`。
+         *
+         * 页里的「歌曲权益推荐」（三行：蝰蛇母带音质 / 纯净人声音效 / 下载歌曲）和
+         * 「1.5 倍加速」都是在 React 里渲染的 DOM，**视图树里没有对应控件**
+         * （`dump_views` 按文案全文匹配命中 0），只能注入 JS 按文案去掉。
+         *
+         * 容器用的 `WebView` 是 X5/TBS：`com.kugou.common.widget.BaseWebView`
+         * 继承 `com.tencent.smtt.sdk.WebView`，而它**不是** `android.webkit.WebView`
+         * 的子类（FrameLayout 体系），且所有方法必须在主线程调用。
+         */
+        const val SIDEBAR_URL_MARK = "activity.kugou.com/sidebar/"
+        const val X5_WEBVIEW = "com.tencent.smtt.sdk.WebView"
+        const val BASE_WEBVIEW = "com.kugou.common.widget.BaseWebView"    }
 
     object Probes {
         const val REWARD_ORCHESTRATOR =

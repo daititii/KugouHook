@@ -484,6 +484,30 @@ k0#o1(KGMusicWrapper)
 整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点。详见
 [DEVICE-VERIFICATION.md](DEVICE-VERIFICATION.md)。
 
+### 第三类载体：H5 侧栏（视图树里根本没有这些控件）
+
+`activity.kugou.com/sidebar/v-<build>/index.html` 是播放页右滑出来的「听歌回忆」页，
+整页是一个 React 打包的 H5，装在 **X5/TBS** 的 `com.kugou.common.widget.BaseWebView` 里。
+判别特征很硬：`dump_views` 按文案全文匹配命中 **0**，`uiautomator` 也只抓到底层播放页；
+而 `BaseWebView` 继承的是 `com.tencent.smtt.sdk.WebView`——**不是** `android.webkit.WebView`
+的子类（FrameLayout 体系），所有方法还必须在主线程调用。
+
+已处理：`SidebarWebPromoFeature`。拦 `WebView#loadUrl`，只对 `activity.kugou.com/sidebar/`
+的地址延迟 1.2s 注入一段 JS，按**文案**（不是类名——类名带打包哈希，如
+`SongMemoryCard_card__2TZmJ`，每次发版都变）隐藏：
+
+| 界面 | 隐藏范围 |
+|---|---|
+| 「歌曲权益推荐」三行 | 该 `h3` + 紧跟的 `data-module="sound_quality_effect"`，「歌曲回忆」标题与统计保留 |
+| 「1.5 倍加速」药丸 | 从文案向上找到最近的 `role="button"` 整体隐藏 |
+
+注入脚本自带 `MutationObserver`（跑满 60 次自动断开），兜住 React 的异步重渲染；
+同一页面重复注入靠 `window.__kgSidebarPromo` 去重。
+
+**这类位置不能用 hook 解决**，也不能靠 `try_hide.js` 试验父节点——DOM 不在 View 树里。
+判断"是不是 H5"的办法：`dump_views -a text=<页面上的独有文案>` 命中 0，
+同时窗口里能找到一个 `BaseWebView` 铺满该区域。
+
 ### 请求侧：不要在这些地方拦
 
 排查时评估过两条"一处拦全部"的思路，**都不成立**，记在这里避免以后重走：

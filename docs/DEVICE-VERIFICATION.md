@@ -946,3 +946,54 @@ hid mine free-listen card (com.kugou.android.app.mine.tile.h#Sa -> view 0x7f0aa6
 **20.6.4 未上机**：该版本 `com.kugou.android.app.mine.tile` 包仍是语义类名
 （`FreeModeBaseCardTile` / `LocalEntryViewTile` / `RecentPlayTile`），没有 `h`，也没有这张全天卡，
 规则在那一档只打一行 info、不计入 `lost`。
+
+## 播放页「听歌回忆」侧栏 H5 的两块推广（2026-12-02）
+
+播放页右滑出来的「听歌回忆」页里有两块要清掉：
+「歌曲权益推荐」（蝰蛇母带 2.0 音质 / 纯净人声音效 / 下载歌曲，各带「使用」「下载」）
+和今日听歌卡片里的「1.5 倍加速」黄色药丸。
+
+### 为什么不是视图 hook
+
+1. `uiautomator dump` 只导出底层播放页（3 个文本节点），回忆页一个都没抓到。
+2. `dump_views -a text=歌曲权益推荐` → `matched:0`；而同一探针查 `水月陵` 命中 14、
+   查 `HesitationSnow` 命中 19，说明**探针与中文参数都正常**，是这些文案真的不在 View 树里。
+3. 窗口只有一个 kugou 活动窗口，里面唯一的铺满左半屏的控件是
+   `com.kugou.common.widget.BaseWebView`（`id/ip41`，x 0–1335）。
+4. 这个 WebView 是 X5/TBS：`com.tencent.smtt.sdk.WebView`，**不是** `android.webkit.WebView`
+   的子类，按 `android.webkit.WebView` 扫只能扫到一个空的内部类 `WebView$a`（url/历史全空）。
+   它的方法还必须在主线程调用，直接读会抛
+   `A WebView method was called on thread 'Thread-95'`。
+
+### 拿到内容与结构
+
+用「主线程 post + 结果存 globalThis + 分两次取」的方式在页面里执行 JS：
+
+```
+url: https://activity.kugou.com/sidebar/v-bf7d3bed/index.html?text_color=000000&layer_color=000000&mixsongid=28500139&singerid=201209
+hasBenefit=true  hasSpeed=true
+```
+
+卡片子节点（`SongMemoryCard_card`）：`[0] svg` `[1] 歌曲回忆` `[2] 首次收听/累计播放`
+`[3] h3 歌曲权益推荐` `[4] data-module=sound_quality_effect`。
+所以只藏 `[3]`、`[4]`；「1.5 倍加速」是 `UserListenCard_levelRow` 里
+`role=button` 的 `svipPill`。
+
+### 实现与实测（20.8.8 / 20889）
+
+`SidebarWebPromoFeature`：拦 `WebView#loadUrl`，地址含 `activity.kugou.com/sidebar/` 时
+延迟 1.2s 注入隐藏脚本（按文案定位，类名带打包哈希不可用；`MutationObserver` 兜重渲染）。
+
+```
+hook installed: web.sidebarPromo.loadUrl -> com.tencent.smtt.sdk.WebView#loadUrl
+hook installed: web.sidebarPromo.loadUrl -> com.kugou.common.widget.BaseWebView#loadUrl
+install summary: hooks installed=64 skipped=1 lost=[probe.browse.landingPageCallback]
+hook hit[1..3]: web.sidebarPromo.loadUrl
+sidebar web promo hide armed (https://activity.kugou.com/sidebar/v-bf7d3bed/index.html?...)
+```
+
+界面复核：「歌曲权益推荐」三行整块消失、「1.5 倍加速」药丸消失；
+「今日听歌 0.4 小时 / Lv.8 / 再听2.4w分钟，可升级」、「歌曲回忆」（首次收听 隆冬的下午、
+累计播放 70 次 278 分钟）与「我和水月陵的听歌回忆」全部保留，无空白占位。
+
+**20.6.4 未上机**：X5 类与侧栏页在两版都在，但设备未回退，只在 20.8.8 上验证过。
