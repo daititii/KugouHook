@@ -38,16 +38,16 @@ class VanityNumberGuideFeature : Feature {
     private val logged = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
-        val viewClass = ctx.resolver.findClass(KugouTargets.V20889.VANITY_GUIDE_VIEW)
+        val viewClass = ctx.resolver.findClass(KugouTargets.VanityGuide.VIEW)
         if (viewClass == null) {
             if (ctx.profile == HostProfile.V20649) {
                 ctx.log.info(
-                    "${KugouTargets.V20889.VANITY_GUIDE_VIEW} not present on ${ctx.hostVersionCode} (new in 20.8.8)"
+                    "${KugouTargets.VanityGuide.VIEW} not present on ${ctx.hostVersionCode} (new in 20.8.8)"
                 )
             } else {
                 ctx.hooks.reportLoss(
                     "vanity.ui.guideIcon",
-                    "${KugouTargets.V20889.VANITY_GUIDE_VIEW} not found"
+                    "${KugouTargets.VanityGuide.VIEW} not found"
                 )
             }
             return
@@ -69,7 +69,7 @@ class VanityNumberGuideFeature : Feature {
                 if (logged.compareAndSet(false, true)) {
                     ctx.log.info(
                         "suppressed vanity-number guide icon " +
-                            "(${KugouTargets.V20889.VANITY_GUIDE_VIEW}#${loader.name} skipped)"
+                            "(${KugouTargets.VanityGuide.VIEW}#${loader.name} skipped)"
                     )
                 }
                 // 不 proceed：不加载图、不回调、不上屏

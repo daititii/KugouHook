@@ -9,6 +9,7 @@ import dev.kugou.kugouhook.runtime.HookManager
 import dev.kugou.kugouhook.runtime.ModuleLog
 import dev.kugou.kugouhook.runtime.ModuleMeta
 import dev.kugou.kugouhook.targets.KugouTargets
+import dev.kugou.kugouhook.targets.ResolvedSymbols
 import dev.kugou.kugouhook.targets.SymbolResolver
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
@@ -41,6 +42,8 @@ class KugouModule : XposedModule() {
 
         private const val AUDIT_FLAG = "kugouhook.audit"
         private const val LOG_FILE = "kugouhook.log"
+        private const val SCAN_MARKER_FILE = "kugouhook.scan"
+        private const val SCAN_COOLDOWN_MS = 60_000L
     }
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
@@ -77,7 +80,7 @@ class KugouModule : XposedModule() {
         val isAudited = versionCode == AUDITED_VERSION_CODE
         when {
             isAudited -> log.info("host versionCode=$versionCode matches the audited build")
-            versionCode == KugouTargets.V20889.VERSION_CODE ->
+            versionCode == KugouTargets.TARGET_VERSION_CODE ->
                 log.info("host versionCode=$versionCode matches supported profile (20.8.8)")
             else -> log.warn(
                 "host versionCode=$versionCode != audited $AUDITED_VERSION_CODE; " +
@@ -95,17 +98,34 @@ class KugouModule : XposedModule() {
         log.debugToFile = flags.enabled(Flags.LOG_DEBUG)
         log.info("flags: ${flags.describe()}")
 
-        val symbols = SymbolResolver.resolve(
-            module = this,
-            hostApkPath = param.applicationInfo.sourceDir,
-            hostDataDir = param.applicationInfo.dataDir,
-            hostVersionCode = versionCode,
-            flags = flags,
-            log = log
-        )
+        val hostApkPaths = buildList {
+            param.applicationInfo.sourceDir?.takeIf { it.isNotBlank() }?.let(::add)
+            param.applicationInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
+        }.distinct()
+        // 启动路径只读缓存：扫描放主线程会把开屏钉住（进程被冻结时更会无限期停住）。
+        // `dexkit.rescan=1` 时故意当作未命中，走一次后台扫描 + 重启。
+        val cachedSymbols = if (flags.enabled(Flags.DEXKIT_RESCAN)) {
+            log.info("symbol cache bypassed (dexkit.rescan=1)")
+            null
+        } else {
+            SymbolResolver.loadCached(
+                hostApkPaths = hostApkPaths,
+                hostDataDir = param.applicationInfo.dataDir,
+                hostVersionCode = versionCode,
+                resolver = resolver,
+                log = log
+            )
+        }
+        val symbols = cachedSymbols ?: ResolvedSymbols.empty(source = ResolvedSymbols.SOURCE_PENDING)
         log.info("symbols: ${symbols.summary()}")
 
-        val hm = HookManager(this, log, auditHits = audit, disabledIds = flags.list(Flags.HOOKS_OFF))
+        val hm = HookManager(
+            module = this,
+            log = log,
+            auditHits = audit,
+            disabledIds = flags.list(Flags.HOOKS_OFF),
+            symbolsPending = cachedSymbols == null
+        )
         hookManager = hm
 
         val context = FeatureContext(
@@ -119,6 +139,118 @@ class KugouModule : XposedModule() {
         )
         FeatureRegistry.installAll(context)
         log.info("install summary: ${hm.summary()}")
+
+        if (cachedSymbols == null) {
+            scheduleSymbolScan(
+                module = this,
+                hostApkPaths = hostApkPaths,
+                hostDataDir = param.applicationInfo.dataDir,
+                hostVersionCode = versionCode,
+                resolver = resolver,
+                flags = flags,
+                log = log
+            )
+        }
+    }
+
+    /**
+     * 缓存未命中时的后台扫描：跑完写缓存，然后**自动重启宿主**让下一轮走缓存。
+     *
+     * 为什么必须重启而不是就地补装：DexKit 扫描起点是 `onPackageReady`，
+     * 而扫描耗时以秒计（实测 `scanMs=2062`），此时页面已建好；
+     * 就地补装等于在 UI 已经渲染完的时刻改宿主类，既拦不住已画的控件，
+     * 也会让 `ViewVisibilityGuard` 之类的共享状态错过首次绑定。
+     * 参考 `ForbidAd4TieBa` 的「扫描 → 提示重启」流程，这里省掉对话框直接重启一次：
+     * 用户看到的是一次较慢的冷启动，而不是卡在开屏或"模块静默失效"。
+     */
+    private fun scheduleSymbolScan(
+        module: XposedModule,
+        hostApkPaths: List<String>,
+        hostDataDir: String?,
+        hostVersionCode: Long,
+        resolver: ClassResolver,
+        flags: Flags,
+        log: ModuleLog
+    ) {
+        if (scanAttemptedRecently(hostDataDir, log)) return
+        val thread = Thread({
+            val scanned = runCatching {
+                SymbolResolver.scanAndCache(
+                    module = module,
+                    hostApkPaths = hostApkPaths,
+                    hostDataDir = hostDataDir,
+                    hostVersionCode = hostVersionCode,
+                    flags = flags,
+                    log = log
+                )
+            }.getOrElse { t ->
+                log.error("symbol scan failed", t)
+                null
+            }
+            if (scanned == null || scanned.scanError != null) {
+                log.warn("symbol scan incomplete, retry next launch: ${scanned?.summary()}")
+                return@Thread
+            }
+            // 重启前必须回读缓存，确认下一轮真的能命中。
+            // 少了这一步，一旦写盘失败就会变成"每次启动都扫一遍再重启"的循环。
+            val verified = SymbolResolver.loadCached(
+                hostApkPaths = hostApkPaths,
+                hostDataDir = hostDataDir,
+                hostVersionCode = hostVersionCode,
+                resolver = resolver,
+                log = log
+            )
+            if (verified == null) {
+                log.warn("symbol scan finished but cache not reusable, skipping restart to avoid a loop")
+                return@Thread
+            }
+            log.info("symbol scan finished: ${scanned.summary()}; restarting host once")
+            // 先让日志落盘再结束进程，否则重启理由只留在缓冲区里。
+            log.close()
+            restartSelf()
+        }, "kugouhook-symbol-scan")
+        thread.isDaemon = true
+        thread.priority = Thread.MIN_PRIORITY
+        thread.start()
+    }
+
+    /**
+     * 防止扫描风暴：60 秒内只尝试一次。
+     *
+     * 正常路径下第一次扫完就会写缓存并重启，下次直接命中，走不到这里；
+     * 这个闸门只兜"扫描失败且宿主被反复拉起"的情况。
+     */
+    private fun scanAttemptedRecently(hostDataDir: String?, log: ModuleLog): Boolean {
+        if (hostDataDir.isNullOrBlank()) return false
+        val marker = File(hostDataDir, "cache/$SCAN_MARKER_FILE")
+        val now = System.currentTimeMillis()
+        val last = runCatching { marker.readText().trim().toLong() }.getOrDefault(0L)
+        if (now - last < SCAN_COOLDOWN_MS) {
+            log.info("symbol scan skipped: last attempt ${(now - last) / 1000}s ago")
+            return true
+        }
+        runCatching {
+            marker.parentFile?.mkdirs()
+            marker.writeText(now.toString())
+        }
+        return false
+    }
+
+    private fun restartSelf() {
+        // 先拉起自身再结束进程：单靠 killProcess 之后宿主要等用户手动点开，
+        // 与参考实现（先 startActivity 再 kill）保持一致。
+        runCatching {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            val app = activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
+            val launch = app?.packageManager?.getLaunchIntentForPackage(app.packageName)
+            if (app != null && launch != null) {
+                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                app.startActivity(launch)
+            }
+        }.onFailure { log.warn("relaunch intent failed: ${it.javaClass.simpleName}") }
+        runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
+            .onFailure { log.warn("self restart failed: ${it.javaClass.simpleName}") }
+        runCatching { kotlin.system.exitProcess(0) }
     }
 
     override fun onHotReloading(param: HotReloadingParam): Boolean {

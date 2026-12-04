@@ -3,7 +3,36 @@ package dev.kugou.kugouhook.targets
 import dev.kugou.kugouhook.runtime.ClassResolver
 import org.json.JSONArray
 import org.json.JSONObject
+import java.lang.reflect.Field
 import java.lang.reflect.Method
+
+/**
+ * 精确字段引用，按 `(className, fieldName)` 唯一标识并缓存。
+ */
+data class FieldRef(
+    val className: String,
+    val fieldName: String
+) {
+    fun resolve(resolver: ClassResolver): Field? =
+        resolver.findClass(className)?.let { resolver.findDeclaredField(it, fieldName) }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("className", className)
+        put("fieldName", fieldName)
+    }
+
+    override fun toString(): String = "$className.$fieldName"
+
+    companion object {
+        fun fromJson(obj: JSONObject?): FieldRef? {
+            if (obj == null) return null
+            val cls = obj.optString("className", "").trim()
+            val name = obj.optString("fieldName", "").trim()
+            if (cls.isEmpty() || name.isEmpty()) return null
+            return FieldRef(cls, name)
+        }
+    }
+}
 
 /**
  * 精确方法引用，按 `(className, methodName, paramTypes)` 唯一标识并缓存，
@@ -71,7 +100,55 @@ data class ResolvedSymbols(
     /** 免费听资格查询（20.6.4 `we5.i#n`，20.8.8 `pk5.i#l`），按 `task_video/qualification` URL 定位。 */
     val rewardQualificationMethod: MethodRef? = null,
     /** 免费听发奖提交（20.6.4 `we5.i#k`，20.8.8 `pk5.i#m`），按 `task_video/reward` URL 定位。 */
-    val rewardSubmitMethod: MethodRef? = null
+    val rewardSubmitMethod: MethodRef? = null,
+    /** 推荐页卡片头部添加「▶ 免费听」文案视图方法（`TingRecCardHeaderLayout#F()`）。 */
+    val homeFreeListenAddMethod: MethodRef? = null,
+    /** VIP 触达框架展示入口（20.6.4 `vip.contact.a#K`，20.8.8 `#O`），按 `"showContact must in main thread!"` 定位。 */
+    val vipContactShowMethod: MethodRef? = null,
+    /** 推荐页金刚位「猜你喜欢」广告更新入口（20.8.8 `i0#m0`，按 `"updateHomeKingKongGuessYouLikeAd step2"` 定位）。 */
+    val homeKingKongUpdateMethod: MethodRef? = null,
+    /** 「我的」页 `mine_link` 广告加载入口（20.6.4 `d8.a#g`，20.8.8 `n9.a#g`，按 `"load start force:"` 定位）。 */
+    val mineLinkLoadMethod: MethodRef? = null,
+    /** 播放页歌曲/歌手勋章弹窗判定（20.6.4 `ib0.a#K`，20.8.8 `he0.a#K`，按 `"isShow 未打开播放页，不显示"` 定位）。 */
+    val playerMedalShowMethod: MethodRef? = null,
+    /** 首页推荐流间距装饰（20.6.4 `k4#getItemOffsets`，20.8.8 `t4#getItemOffsets`，按 `"TingRecMainMultiAdapter"` 定位）。 */
+    val homeFeedItemDecorMethod: MethodRef? = null,
+    /** 我喜欢 / 最近播放顶部轮播广告条渲染入口（20.8.8 `pe2.d1#t(List)`，按 `"desiredEntries"` 定位）。 */
+    val favBannerCarouselMethod: MethodRef? = null,
+    /** 我喜欢 / 最近播放顶部 PuppyPet/Agent 广告条 AB 开关（20.8.8 `pe2.i2#a()`，按 `"TMEAB0Myfavorite0agentban"` 定位）。 */
+    val favAgentAbMethod: MethodRef? = null,
+    /** 我喜欢顶部推广条回调兜底（20.6.4 `w92.f#a(FeeStrengthenBarView, boolean)` / 20.8.8 `pe2.j#a`，按红心雷达提示定位宿主类）。 */
+    val favBannerSetupMethod: MethodRef? = null,
+    /** 推荐页快捷入口 VIP 角标 getter（`QuickItemViewHolder#f7()` / `#L5()`）。 */
+    val homeBadgeGetterMethod: MethodRef? = null,
+    /** 推荐页快捷入口下方运营推广槽位字段（`QuickItemViewHolder.h1` / `N0`）。 */
+    val homeOperationSlotField: FieldRef? = null,
+    /** 「我的」页头部徽章绑定入口（`lv.eg#z` / `us.td#l`）。 */
+    val mineHeaderBindMethod: MethodRef? = null,
+    /** 「我的」页头部 VIP 角标字段（`lv.eg.g` / `us.td.g`）。 */
+    val mineBadgeField: FieldRef? = null,
+    /** 听书页角标绑定入口（`yu.d#C` / `hs.d#n`）。 */
+    val audiobookBindMethod: MethodRef? = null,
+    /** 「我的」页全天免费听卡片绑定入口（`mine.tile.h#Sa`）。 */
+    val mineFreeListenBindMethod: MethodRef? = null,
+    /** 「我的」页全天免费听卡片初始化入口（`mine.tile.h#I7(View)`）。 */
+    val mineFreeListenInitMethod: MethodRef? = null,
+    /** 播放队列会员推广横幅更新入口（`QueueListSlidingLayout#K0` / `#I0`）。 */
+    val queueBannerUpdateMethod: MethodRef? = null,
+    /** 播放队列会员推广横幅字段（`QueueListSlidingLayout.e0`）。 */
+    val queueBannerField: FieldRef? = null,
+    /** 播放条免费听试听标签更新入口（`playbar.f1#y` / `e1#v`）。 */
+    val playbarTrialMethod: MethodRef? = null,
+    /** 播放条免费听试听标签字段（`playbar.f1.j` / `e1.j`）。 */
+    val playbarTrialField: FieldRef? = null,
+    /** 迷你条上方引导条根容器字段（`ListenPromptBarDelegate.c`）。 */
+    val listenPromptRootField: FieldRef? = null,
+    /** 迷你条上方引导条绑定入口（`ListenPromptBarDelegate#w0` / `#m0`）。 */
+    val listenPromptBindMethod: MethodRef? = null,
+    /** 版本升级弹窗管理器类名（`com.kugou.version.upgrade.b`）。 */
+    val updateManagerClass: String? = null,
+    /** 歌手页轮播详情视图类名（`...singer.detail.ui.view.c`）。 */
+    val singerDetailViewClass: String? = null
 ) {
     fun resolvedCount(): Int {
         var count = 0
@@ -91,10 +168,89 @@ data class ResolvedSymbols(
         if (homeOperationRenderMethod != null) count++
         if (rewardQualificationMethod != null) count++
         if (rewardSubmitMethod != null) count++
+        if (homeFreeListenAddMethod != null) count++
+        if (vipContactShowMethod != null) count++
+        if (homeKingKongUpdateMethod != null) count++
+        if (mineLinkLoadMethod != null) count++
+        if (playerMedalShowMethod != null) count++
+        if (homeFeedItemDecorMethod != null) count++
+        if (favBannerCarouselMethod != null) count++
+        if (favAgentAbMethod != null) count++
+        if (favBannerSetupMethod != null) count++
+        if (homeBadgeGetterMethod != null) count++
+        if (homeOperationSlotField != null) count++
+        if (mineHeaderBindMethod != null) count++
+        if (mineBadgeField != null) count++
+        if (audiobookBindMethod != null) count++
+        if (mineFreeListenBindMethod != null) count++
+        if (mineFreeListenInitMethod != null) count++
+        if (queueBannerUpdateMethod != null) count++
+        if (queueBannerField != null) count++
+        if (playbarTrialMethod != null) count++
+        if (playbarTrialField != null) count++
+        if (listenPromptRootField != null) count++
+        if (listenPromptBindMethod != null) count++
+        if (!updateManagerClass.isNullOrEmpty()) count++
+        if (!singerDetailViewClass.isNullOrEmpty()) count++
         return count
     }
 
-    fun totalCount(): Int = 16
+    fun totalCount(): Int = 40
+
+    fun validateCache(resolver: ClassResolver): Boolean {
+        val classesOk = listOfNotNull(
+            splashDispatcherClass,
+            feeFrontRunnerClass,
+            updateManagerClass,
+            singerDetailViewClass
+        ).all { resolver.findClass(it) != null }
+        if (!classesOk || !innerAdBinderClasses.all { resolver.findClass(it) != null }) {
+            return false
+        }
+
+        val methodsOk = listOfNotNull(
+            splashGateMethod,
+            commentAdEntryMethod,
+            homeMstcRequestMethod,
+            specialHeaderCloseMethod,
+            bluetoothPromoMethod,
+            dressOpImageGetter,
+            pendantTouchMethod,
+            listenPromptShowMethod,
+            homeBadgeBindMethod,
+            homePromoCardPrepareMethod,
+            homeOperationRenderMethod,
+            rewardQualificationMethod,
+            rewardSubmitMethod,
+            homeFreeListenAddMethod,
+            vipContactShowMethod,
+            homeKingKongUpdateMethod,
+            mineLinkLoadMethod,
+            playerMedalShowMethod,
+            homeFeedItemDecorMethod,
+            favBannerCarouselMethod,
+            favAgentAbMethod,
+            favBannerSetupMethod,
+            homeBadgeGetterMethod,
+            mineHeaderBindMethod,
+            audiobookBindMethod,
+            mineFreeListenBindMethod,
+            mineFreeListenInitMethod,
+            queueBannerUpdateMethod,
+            playbarTrialMethod,
+            listenPromptBindMethod
+        ).all { it.resolve(resolver) != null }
+        if (!methodsOk) return false
+
+        val fieldsOk = listOfNotNull(
+            homeOperationSlotField,
+            mineBadgeField,
+            queueBannerField,
+            playbarTrialField,
+            listenPromptRootField
+        ).all { it.resolve(resolver) != null }
+        return fieldsOk
+    }
 
     fun summary(): String = buildString {
         append("source=$source resolved=${resolvedCount()}/${totalCount()}")
@@ -124,15 +280,42 @@ data class ResolvedSymbols(
         if (homeOperationRenderMethod != null) put("homeOperationRenderMethod", homeOperationRenderMethod.toJson())
         if (rewardQualificationMethod != null) put("rewardQualificationMethod", rewardQualificationMethod.toJson())
         if (rewardSubmitMethod != null) put("rewardSubmitMethod", rewardSubmitMethod.toJson())
+        if (homeFreeListenAddMethod != null) put("homeFreeListenAddMethod", homeFreeListenAddMethod.toJson())
+        if (vipContactShowMethod != null) put("vipContactShowMethod", vipContactShowMethod.toJson())
+        if (homeKingKongUpdateMethod != null) put("homeKingKongUpdateMethod", homeKingKongUpdateMethod.toJson())
+        if (mineLinkLoadMethod != null) put("mineLinkLoadMethod", mineLinkLoadMethod.toJson())
+        if (playerMedalShowMethod != null) put("playerMedalShowMethod", playerMedalShowMethod.toJson())
+        if (homeFeedItemDecorMethod != null) put("homeFeedItemDecorMethod", homeFeedItemDecorMethod.toJson())
+        if (favBannerCarouselMethod != null) put("favBannerCarouselMethod", favBannerCarouselMethod.toJson())
+        if (favAgentAbMethod != null) put("favAgentAbMethod", favAgentAbMethod.toJson())
+        if (favBannerSetupMethod != null) put("favBannerSetupMethod", favBannerSetupMethod.toJson())
+        if (homeBadgeGetterMethod != null) put("homeBadgeGetterMethod", homeBadgeGetterMethod.toJson())
+        if (homeOperationSlotField != null) put("homeOperationSlotField", homeOperationSlotField.toJson())
+        if (mineHeaderBindMethod != null) put("mineHeaderBindMethod", mineHeaderBindMethod.toJson())
+        if (mineBadgeField != null) put("mineBadgeField", mineBadgeField.toJson())
+        if (audiobookBindMethod != null) put("audiobookBindMethod", audiobookBindMethod.toJson())
+        if (mineFreeListenBindMethod != null) put("mineFreeListenBindMethod", mineFreeListenBindMethod.toJson())
+        if (mineFreeListenInitMethod != null) put("mineFreeListenInitMethod", mineFreeListenInitMethod.toJson())
+        if (queueBannerUpdateMethod != null) put("queueBannerUpdateMethod", queueBannerUpdateMethod.toJson())
+        if (queueBannerField != null) put("queueBannerField", queueBannerField.toJson())
+        if (playbarTrialMethod != null) put("playbarTrialMethod", playbarTrialMethod.toJson())
+        if (playbarTrialField != null) put("playbarTrialField", playbarTrialField.toJson())
+        if (listenPromptRootField != null) put("listenPromptRootField", listenPromptRootField.toJson())
+        if (listenPromptBindMethod != null) put("listenPromptBindMethod", listenPromptBindMethod.toJson())
+        if (updateManagerClass != null) put("updateManagerClass", updateManagerClass)
+        if (singerDetailViewClass != null) put("singerDetailViewClass", singerDetailViewClass)
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 8
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
         const val SOURCE_DISABLED = "disabled"
         const val SOURCE_ERROR = "error"
+
+        /** 缓存未命中：本轮不装依赖符号的规则，扫描已排进后台线程，扫完重启后生效。 */
+        const val SOURCE_PENDING = "pending"
 
         fun empty(fingerprint: String = "", source: String = SOURCE_NONE, error: String? = null) =
             ResolvedSymbols(fingerprint = fingerprint, source = source, scanError = error)
@@ -172,6 +355,30 @@ data class ResolvedSymbols(
                     homeOperationRenderMethod = MethodRef.fromJson(obj.optJSONObject("homeOperationRenderMethod")),
                     rewardQualificationMethod = MethodRef.fromJson(obj.optJSONObject("rewardQualificationMethod")),
                     rewardSubmitMethod = MethodRef.fromJson(obj.optJSONObject("rewardSubmitMethod")),
+                    homeFreeListenAddMethod = MethodRef.fromJson(obj.optJSONObject("homeFreeListenAddMethod")),
+                    vipContactShowMethod = MethodRef.fromJson(obj.optJSONObject("vipContactShowMethod")),
+                    homeKingKongUpdateMethod = MethodRef.fromJson(obj.optJSONObject("homeKingKongUpdateMethod")),
+                    mineLinkLoadMethod = MethodRef.fromJson(obj.optJSONObject("mineLinkLoadMethod")),
+                    playerMedalShowMethod = MethodRef.fromJson(obj.optJSONObject("playerMedalShowMethod")),
+                    homeFeedItemDecorMethod = MethodRef.fromJson(obj.optJSONObject("homeFeedItemDecorMethod")),
+                    favBannerCarouselMethod = MethodRef.fromJson(obj.optJSONObject("favBannerCarouselMethod")),
+                    favAgentAbMethod = MethodRef.fromJson(obj.optJSONObject("favAgentAbMethod")),
+                    favBannerSetupMethod = MethodRef.fromJson(obj.optJSONObject("favBannerSetupMethod")),
+                    homeBadgeGetterMethod = MethodRef.fromJson(obj.optJSONObject("homeBadgeGetterMethod")),
+                    homeOperationSlotField = FieldRef.fromJson(obj.optJSONObject("homeOperationSlotField")),
+                    mineHeaderBindMethod = MethodRef.fromJson(obj.optJSONObject("mineHeaderBindMethod")),
+                    mineBadgeField = FieldRef.fromJson(obj.optJSONObject("mineBadgeField")),
+                    audiobookBindMethod = MethodRef.fromJson(obj.optJSONObject("audiobookBindMethod")),
+                    mineFreeListenBindMethod = MethodRef.fromJson(obj.optJSONObject("mineFreeListenBindMethod")),
+                    mineFreeListenInitMethod = MethodRef.fromJson(obj.optJSONObject("mineFreeListenInitMethod")),
+                    queueBannerUpdateMethod = MethodRef.fromJson(obj.optJSONObject("queueBannerUpdateMethod")),
+                    queueBannerField = FieldRef.fromJson(obj.optJSONObject("queueBannerField")),
+                    playbarTrialMethod = MethodRef.fromJson(obj.optJSONObject("playbarTrialMethod")),
+                    playbarTrialField = FieldRef.fromJson(obj.optJSONObject("playbarTrialField")),
+                    listenPromptRootField = FieldRef.fromJson(obj.optJSONObject("listenPromptRootField")),
+                    listenPromptBindMethod = MethodRef.fromJson(obj.optJSONObject("listenPromptBindMethod")),
+                    updateManagerClass = obj.optString("updateManagerClass", "").takeIf { it.isNotEmpty() },
+                    singerDetailViewClass = obj.optString("singerDetailViewClass", "").takeIf { it.isNotEmpty() },
                 )
             }.getOrNull()
         }

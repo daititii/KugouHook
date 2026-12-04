@@ -30,6 +30,12 @@
   用户名旁的 VIP 徽标、「单曲购买 / 去购买」
 - 歌手页顶部轮播里的推广页（保留「你已收听 TA 的歌曲 N%」统计页）
 - 歌单详情页头部的「歌单品味不错，用AI工具投稿赚赏金」引导条
+- 「我喜欢」「最近播放」顶部歌单列表前的轮播横幅（含蓝宠唤醒 `听听收藏夹里...的歌 / 一键播放`、AI 一键翻唱、红心雷达及 VIP 横幅外层 `ViewFlipper` 空框）
+- 首页推荐卡标题栏右侧的「▶ 免费听」按钮（保留「查看歌单」等正常跳转标签）
+- 迷你播放栏与播放页底部的推广提示条及弹出/上移动画（`ListenPromptBarDelegate`、`PlayerListenPanel` 及全套 `Vip*PlayBarContactContainer`）
+- 播放页进度条下方功能引导条（如蓝牙静噪强音、VIP/音效促销等 `CtrlTextEntryHostView` 入口）
+- 播放页歌曲/歌手勋章星环弹出动画（保持原铃铛按钮可用，不再在功能栏上方弹出旋转勋章）
+- 其余 10 个已登记广告位的兜底屏蔽：播放页横幅 / 链接卡（`play_banner` / `playpage_link`）、CPM 全屏弹窗（`mobile_window`）、悬浮挂件与播放栏宠物（`multi_page_pendant` / `multi_page_pendant_playbar_pet`）、首页金刚位与歌单运营位（`home_kingkong` / `home_op_list`）、「我的」页任务中心入口与运营链接（`task_center_entrance` / `mine_link`），以及底部网赚/VIP tab（`mobile_bottom_tab`）
 
 播放行为不变：会员歌曲仍按酷狗原有逻辑试听或跳转。
 
@@ -57,7 +63,7 @@ reward.autoClaim=1
 |---|---|
 | 适配版本 | 酷狗音乐 `com.kugou.android` v20.6.4（versionCode 20649）与 v20.8.8（versionCode 20889） |
 | 其他版本 | 部分规则可能失效。失效的规则会被单独跳过并写进日志，其余照常生效 |
-| Android | 8.0（API 26）及以上，仅 `arm64-v8a` |
+| Android | 8.0（API 26）及以上，`arm64-v8a` / `armeabi-v7a` |
 | LSPosed | Modern API 102 及以上 |
 | 作用域 | `com.kugou.android` |
 | 模块包名 | `io.github.daititii.kugouhook` |
@@ -74,6 +80,10 @@ reward.autoClaim=1
 3. 在 LSPosed 中启用本模块，勾选作用域 `com.kugou.android`
 4. 强制停止酷狗音乐后重新打开
 
+**第一次打开会自动重启一次酷狗**，这是正常的：模块需要先解析一遍宿主符号，
+解析在后台进行，完成后自动重启，之后每次启动都直接复用结果。
+只有酷狗升级（或模块升级）后会再出现一次，其余启动无感。
+
 ## 排查
 
 看不到效果时，先确认模块是否真的装上了。日志需要 root：
@@ -83,7 +93,13 @@ adb shell su -c 'cat /data/data/com.kugou.android/cache/kugouhook.log'
 ```
 
 先找 `KugouHook start (pid=...)` 定位本次启动，再看 `install summary`：
-`skipped` 里列出的规则就是这次没装上的。想知道每条规则是否真的被调用：
+`skipped` 里列出的规则就是这次没装上的。
+
+如果看到的是 `symbols: source=pending` 与 `deferred=... (symbol scan pending)`，说明这是
+**符号缓存还没生成的首启**：模块正在后台解析宿主符号，完成后会自动重启一次；
+这不是规则失效，也不会记进 `skipped`。
+
+想知道每条规则是否真的被调用：
 
 ```bash
 adb shell su -c 'touch /data/data/com.kugou.android/cache/kugouhook.audit'
@@ -93,7 +109,8 @@ adb shell su -c 'touch /data/data/com.kugou.android/cache/kugouhook.audit'
 
 `cache/kugouhook.flags` 是运行期开关文件（`key=1` 为开，`#` 开头是注释），
 改完不需要重新打包，冷启动即生效。可用键：`reward.autoClaim`（见上文，默认关）、
-`ui.probe` / `reward.probe`（观测探针，只打印不改行为，默认关）。
+`ui.probe` / `reward.probe`（观测探针，只打印不改行为，默认关）、
+`dexkit.rescan`（丢弃符号缓存并重跑一次解析，配合下一次自动重启生效）。
 
 还有一个只给排查用的键 `hooks.off`，值是逗号分隔的 hook id，命中的规则不安装：
 
@@ -119,18 +136,9 @@ hooks.off=*                                # 全关，等效于模块没装
 
 ## 已知未处理
 
-酷狗在代码里登记了 20 个广告位名，但**登记不等于会出广告**：空填充时宿主连控件都不插入。
-用内置探针（`cache/kugouhook.flags` 里写 `ad.probe.slots=1`）实测本账号，除已处理的
-`home_userinfo_bar` 外，其余位一次都没有出现，因此未实现：
+酷狗 20.8.8 在代码里登记的全部 20 个 `ba.d` 广告位（含 10 个实测极少下发的兜底位）已全部接入拦截；仅 20.6.4 特有的 `mine_page_under_tab_banner` 在 20.8.8 中已被宿主移除，未单独处理。
 
-- `play_banner`（播放页顶部弹出层横幅）、`playpage_link`（播放页链接卡）
-- `mobile_window`（CPM 全屏弹窗）
-- `multi_page_pendant` / `multi_page_pendant_playbar_pet`（悬浮挂件 / 播放栏宠物）
-- `home_kingkong`（首页金刚位广告卡）、`home_op_list`（首页歌单运营位）
-- `task_center_entrance`（乐签里的任务中心入口）、`mine_link`（「我的」页运营链接）
-- `mobile_bottom_tab`（底部 tab 里的网赚 tab，当前账号不下发这个 tab）
-
-歌单详情页的「AI智能推荐相似歌曲 / 去听听」、歌手页的演唱会/专辑等真实内容也保留未处理。
+歌单详情页的「AI智能推荐相似歌曲 / 去听听」、歌手页的演唱会/专辑等真实内容仍保留未处理。
 
 ## 致谢
 

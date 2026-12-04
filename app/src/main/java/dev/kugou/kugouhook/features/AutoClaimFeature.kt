@@ -4,8 +4,8 @@ import android.os.SystemClock
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.runtime.Flags
-import dev.kugou.kugouhook.targets.KugouTargets
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -129,39 +129,13 @@ class AutoClaimFeature : Feature {
         startWatchdog(ctx)
     }
 
-    /**
-     * 定位资格查询方法。
-     *
-     * 主路径是 DexKit 按请求 URL 定位到的方法引用（`task_video/qualification` 在 20.6.4 / 20.8.8
-     * 上都全 DEX 唯一）；只有扫描被关掉或缓存失效时，才退回按已知类名 + 精确签名做反射。
-     */
-    private fun resolveQualification(ctx: FeatureContext): Method? {
-        ctx.symbols.rewardQualificationMethod?.resolve(ctx.resolver)?.let { return it }
-        return ctx.resolver.findMethod(
-            KugouTargets.AutoClaim.REWARD_API_CLASS,
-            KugouTargets.AutoClaim.QUALIFICATION_METHOD,
-            "org.json.JSONArray",
-            "String",
-            "boolean"
-        )
-    }
+    /** 定位资格查询方法（由 DexKit 按 `task_video/qualification` URL 锚点定位）。 */
+    private fun resolveQualification(ctx: FeatureContext): Method? =
+        ctx.symbols.rewardQualificationMethod?.resolve(ctx.resolver)
 
-    /**
-     * 定位发奖方法。
-     *
-     * 与资格查询不同，这个方法**参数个数本身会变**（20.6.4 是 15 个，20.8.8 是 16 个），
-     * 所以不做签名匹配，只要求：类 = 扫描命中类、名字 = 扫描命中名。
-     * 拿到 `Method` 后再按 [buildSubmitArgs] 的规则按参数位置填值。
-     */
-    private fun resolveSubmit(ctx: FeatureContext): Method? {
-        ctx.symbols.rewardSubmitMethod?.resolve(ctx.resolver)?.let { return it }
-        return ctx.resolver.findMethod(
-            KugouTargets.AutoClaim.REWARD_API_CLASS,
-            KugouTargets.AutoClaim.SUBMIT_REWARD_METHOD,
-            "String", "String", "String", "int", "int", "int", "String", "String",
-            "long", "String", "String", "long", "long", "boolean", "String"
-        )
-    }
+    /** 定位发奖方法（由 DexKit 按 `task_video/reward` URL 锚点定位）。 */
+    private fun resolveSubmit(ctx: FeatureContext): Method? =
+        ctx.symbols.rewardSubmitMethod?.resolve(ctx.resolver)
 
     private fun installQualificationObserver(ctx: FeatureContext) {
         val m = qualificationMethod ?: return
@@ -521,7 +495,7 @@ class AutoClaimFeature : Feature {
             ctx.log.warn("auto claim: submit invoke failed: ${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull()
 
-        val entity = invoke(res, "c") ?: return false
+        val entity = extractRewardEntity(res) ?: return false
         val status = (invoke(entity, "getStatus") as? Int) ?: 0
         if (status == 1) {
             val data = invoke(entity, "getData")
@@ -541,12 +515,47 @@ class AutoClaimFeature : Feature {
             return true
         }
         // 服务端把真正的原因放在响应体里（例如 `{"data":{"message":"area_id illegal"}}`），
-        // 只看 error_code 会一直猜。`c` 存的是原始响应串。
+        // 只看 error_code 会一直猜。响应体 getter 返回唯一非 toString 的 String。
         ctx.log.warn(
             "auto claim: status=$status error=${invoke(entity, "getError_code")} " +
-                "raw=${invoke(res, "b")}"
+                "raw=${extractRawResponse(res)}"
         )
         return false
+    }
+
+    private fun extractRewardEntity(res: Any?): Any? {
+        if (res == null) return null
+        val getter = res.javaClass.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.parameterCount == 0 &&
+                m.returnType.simpleName == REWARD_ENTITY_SIMPLE_NAME
+        }.singleOrNull()
+        return if (getter != null) {
+            runCatching {
+                getter.isAccessible = true
+                getter.invoke(res)
+            }.getOrNull()
+        } else {
+            invoke(res, "c")
+        }
+    }
+
+    private fun extractRawResponse(res: Any?): Any? {
+        if (res == null) return null
+        val getter = res.javaClass.declaredMethods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.parameterCount == 0 &&
+                m.returnType == String::class.java &&
+                m.name != "toString"
+        }.singleOrNull()
+        return if (getter != null) {
+            runCatching {
+                getter.isAccessible = true
+                getter.invoke(res)
+            }.getOrNull()
+        } else {
+            invoke(res, "b")
+        }
     }
 
     /**
@@ -649,6 +658,8 @@ class AutoClaimFeature : Feature {
     )
 
     private companion object {
+        const val REWARD_ENTITY_SIMPLE_NAME = "RewardAdEntity"
+
         /** `task_type` 为 5 时宿主走 `qk5.r#b(gradientRewardLevel)` 阶梯累加。 */
         const val TASK_TYPE_STEPPED = 5
 

@@ -34,10 +34,10 @@ android {
         versionCode = parsedVersionCode
         versionName = parsedVersionName
 
-        // 宿主 base.apk 的 .so 全在 arm64-v8a 下，32 位设备根本装不上宿主，
-        // 因此只需要打包这一个 ABI —— 多打只会白白增大体积。
+        // 部分渠道/老包升级链即使在 64 位设备上也会把酷狗跑在 32 位（armeabi-v7a）进程里；
+        // 同时保留 arm64-v8a 与 armeabi-v7a，可确保 libdexkit.so 在两种宿主进程下都能加载。
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 

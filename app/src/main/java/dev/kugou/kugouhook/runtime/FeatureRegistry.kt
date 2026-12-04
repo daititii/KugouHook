@@ -2,15 +2,23 @@ package dev.kugou.kugouhook.runtime
 
 import dev.kugou.kugouhook.features.AutoClaimFeature
 import dev.kugou.kugouhook.features.CommentAdFeature
+import dev.kugou.kugouhook.features.FavBannerCarouselFeature
 import dev.kugou.kugouhook.features.FeedAdFeature
+import dev.kugou.kugouhook.features.HomeExtraAdSlotsFeature
+import dev.kugou.kugouhook.features.HomeFreeListenButtonFeature
 import dev.kugou.kugouhook.features.HomePromoFeature
 import dev.kugou.kugouhook.features.LBookCardPromoFeature
 import dev.kugou.kugouhook.features.MineBannerFeature
+import dev.kugou.kugouhook.features.MineExtraAdSlotsFeature
 import dev.kugou.kugouhook.features.MineFreeListenCardFeature
 import dev.kugou.kugouhook.features.MinePromoFeature
+import dev.kugou.kugouhook.features.MiniBarContactFeature
 import dev.kugou.kugouhook.features.PlayerAdFeature
+import dev.kugou.kugouhook.features.PlayerCtrlTextEntryFeature
+import dev.kugou.kugouhook.features.PlayerExtraSlotsFeature
 import dev.kugou.kugouhook.features.PlayerPromoFeature
 import dev.kugou.kugouhook.features.PlaylistAiSubmitPromoFeature
+import dev.kugou.kugouhook.features.PopupAndPendantAdFeature
 import dev.kugou.kugouhook.features.SearchAdFeature
 import dev.kugou.kugouhook.features.SidebarWebPromoFeature
 import dev.kugou.kugouhook.features.SingerPageBannerFeature
@@ -51,6 +59,14 @@ object FeatureRegistry {
             SidebarWebPromoFeature(),
             SingerPageBannerFeature(),
             PlaylistAiSubmitPromoFeature(),
+            FavBannerCarouselFeature(),
+            HomeFreeListenButtonFeature(visibilityGuard),
+            MiniBarContactFeature(),
+            PlayerCtrlTextEntryFeature(),
+            PlayerExtraSlotsFeature(),
+            PopupAndPendantAdFeature(),
+            HomeExtraAdSlotsFeature(),
+            MineExtraAdSlotsFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

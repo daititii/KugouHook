@@ -33,11 +33,11 @@ class SingerPageBannerFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         val hookId = "ad.singerPageBanner"
-        val view = ctx.resolver.findClass(KugouTargets.SingerDetail.VIEW)
+        val view = ctx.symbols.singerDetailViewClass?.let { ctx.resolver.findClass(it) }
         val banner = ctx.resolver.findClass(KugouTargets.SingerDetail.PAGE_BANNER)
         val bannerData = ctx.resolver.findClass(KugouTargets.SingerDetail.PAGE_BANNER_DATA)
         if (view == null || banner == null || bannerData == null) {
-            ctx.hooks.reportLoss(hookId, "singer detail banner classes not found")
+            ctx.hooks.reportLoss(hookId, "singer detail banner classes not resolved (${ctx.symbols.summary()})")
             return
         }
 
@@ -75,7 +75,7 @@ class SingerPageBannerFeature : Feature {
                         if (logged.compareAndSet(false, true)) {
                             ctx.log.info(
                                 "cleared singer page banner ads " +
-                                    "(${KugouTargets.SingerDetail.VIEW}#${bind.name}, $removed ad page(s))"
+                                    "(${view.name}#${bind.name}, $removed ad page(s))"
                             )
                         }
                     }

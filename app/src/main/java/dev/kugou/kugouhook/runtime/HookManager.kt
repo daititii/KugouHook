@@ -29,7 +29,16 @@ class HookManager(
      * 只要往 flags 里加一个 id 就能验证"这条 hook 是不是元凶"。
      * 正常使用时该集合为空，行为与没有这个机制时完全一致。
      */
-    private val disabledIds: Set<String> = emptySet()
+    private val disabledIds: Set<String> = emptySet(),
+
+    /**
+     * 本轮是否处于「符号缓存未就绪」状态（首启）。
+     *
+     * 为 true 时，解析不到的依赖符号 hook 记进 [deferred] 而不是 [skipped]：
+     * 首启必然全体解析失败，把它们算成 lost 会让 `install summary` 失去诊断价值，
+     * 也会让真机上"宿主是否破了"的判断变成噪声。
+     */
+    private val symbolsPending: Boolean = false
 ) {
 
     private data class HookSite(val id: String, val member: Executable)
@@ -54,6 +63,9 @@ class HookManager(
     /** 被 `hooks.off` 主动关掉的 id，和 [skipped] 分开记账，避免掩盖真正的退化。 */
     private val suppressed = mutableListOf<String>()
 
+    /** 首启无符号缓存而暂缓安装的 id（扫描已排进后台，扫完重启即生效，见 [symbolsPending]）。 */
+    private val deferred = mutableListOf<String>()
+
     private val teardowns = mutableListOf<Pair<String, () -> Unit>>()
     private val hitCounts = ConcurrentHashMap<String, Int>()
 
@@ -72,6 +84,7 @@ class HookManager(
             append("hooks installed=${installedIds.size} skipped=${skipped.size}")
             if (skipped.isNotEmpty()) append(" lost=[${skipped.joinToString(", ")}]")
             if (suppressed.isNotEmpty()) append(" off=[${suppressed.joinToString(", ")}]")
+            if (deferred.isNotEmpty()) append(" deferred=${deferred.size} (symbol scan pending)")
         }
     }
 
@@ -97,6 +110,15 @@ class HookManager(
     }
 
     private fun noteSkip(id: String, reason: String): HookHandle? {
+        if (symbolsPending) {
+            // 首启没有符号缓存时，依赖符号的规则整批都解析不到。
+            // 这不是宿主升级导致的退化，单独记账，别让它淹没真正的 lost。
+            synchronized(lock) {
+                if (id !in deferred) deferred += id
+            }
+            log.info("defer hook $id: symbol scan pending")
+            return null
+        }
         synchronized(lock) {
             skipped += id
         }
@@ -241,6 +263,7 @@ class HookManager(
             installedIds.clear()
             skipped.clear()
             suppressed.clear()
+            deferred.clear()
         }
         hitCounts.clear()
     }

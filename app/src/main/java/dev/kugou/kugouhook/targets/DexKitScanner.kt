@@ -4,9 +4,14 @@ import dev.kugou.kugouhook.runtime.ModuleLog
 import io.github.libxposed.api.XposedModule
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindClass
+import org.luckypray.dexkit.query.FindField
 import org.luckypray.dexkit.query.FindMethod
+import org.luckypray.dexkit.query.enums.StringMatchType
 import org.luckypray.dexkit.query.matchers.ClassMatcher
+import org.luckypray.dexkit.query.matchers.FieldMatcher
 import org.luckypray.dexkit.query.matchers.MethodMatcher
+import org.luckypray.dexkit.result.FieldData
+import org.luckypray.dexkit.result.FieldUsingType
 import org.luckypray.dexkit.result.MethodData
 import java.lang.reflect.Modifier
 
@@ -15,7 +20,7 @@ import java.lang.reflect.Modifier
  *
  * 原则：
  * - 每条规则独立 `runCatching`，单条失败不拖垮其余结果；
- * - 所有查询只用“接口实现 / 稳定日志字符串 / 精确签名 / 调用拓扑”作为锚点，
+ * - 所有查询只用“接口实现 / 稳定日志字符串 / 精确签名 / 字段类型 / 调用拓扑”作为锚点，
  *   且要求命中结果唯一（`singleOrNull`），拒绝模糊猜测或短混淆名兜底。
  */
 internal object DexKitScanner {
@@ -39,17 +44,30 @@ internal object DexKitScanner {
             val dressGetter = query("dressOpImageGetter", log) { scanDressOpImageGetter(bridge) }
             val feeFrontRunner = query("feeFrontRunner", log) { scanFeeFrontRunner(bridge) }
             val pendantTouch = query("pendantTouch", log) { scanPendantTouch(bridge) }
-            val listenPromptShow = query("listenPromptShow", log) {
-                scanUniqueStringMethod(bridge, LISTEN_PROMPT_SHOW_ANCHOR)
+            val listenPromptShowData = query("listenPromptShow", log) {
+                scanUniqueStringMethodData(bridge, LISTEN_PROMPT_SHOW_ANCHOR)
+            }
+            val listenPromptShow = listenPromptShowData?.toRef()
+            val listenPromptRootFieldData = query("listenPromptRootField", log) {
+                scanListenPromptRootField(listenPromptShowData)
+            }
+            val listenPromptRootField = listenPromptRootFieldData?.toRef()
+            val listenPromptBind = query("listenPromptBind", log) {
+                scanListenPromptBind(bridge, listenPromptRootFieldData)
             }
             val homeBadgeBind = query("homeBadgeBind", log) {
                 scanUniqueStringMethod(bridge, HOME_BADGE_BIND_ANCHOR)
             }
+            val homeBadgeGetter = query("homeBadgeGetter", log) { scanHomeBadgeGetter(bridge) }
             val homePromoCardPrepare = query("homePromoCardPrepare", log) {
                 scanUniqueStringMethod(bridge, HOME_PROMO_CARD_ANCHOR)
             }
-            val homeOperationRender = query("homeOperationRender", log) {
-                scanUniqueStringMethod(bridge, HOME_OPERATION_RENDER_ANCHOR)
+            val homeOperationRenderData = query("homeOperationRender", log) {
+                scanUniqueStringMethodData(bridge, HOME_OPERATION_RENDER_ANCHOR)
+            }
+            val homeOperationRender = homeOperationRenderData?.toRef()
+            val homeOperationSlotField = query("homeOperationSlotField", log) {
+                scanHomeOperationSlotField(homeOperationRenderData)
             }
             val rewardQualification = query("rewardQualification", log) {
                 scanUniqueStringMethod(bridge, KugouTargets.AutoClaim.QUALIFICATION_ANCHOR)
@@ -57,6 +75,52 @@ internal object DexKitScanner {
             val rewardSubmit = query("rewardSubmit", log) {
                 scanUniqueStringMethod(bridge, KugouTargets.AutoClaim.SUBMIT_REWARD_ANCHOR)
             }
+            val homeFreeListenAdd = query("homeFreeListenAdd", log) {
+                scanHomeFreeListenAdd(bridge)
+            }
+            val vipContactShow = query("vipContactShow", log) {
+                scanVipContactShow(bridge)
+            }
+            val homeKingKongUpdate = query("homeKingKongUpdate", log) {
+                scanUniqueStringMethod(bridge, HOME_KINGKONG_UPDATE_ANCHOR)
+            }
+            val mineLinkLoad = query("mineLinkLoad", log) {
+                scanUniqueStringMethod(bridge, MINE_LINK_LOAD_ANCHOR)
+            }
+            val playerMedalShow = query("playerMedalShow", log) {
+                scanUniqueStringMethod(bridge, PLAYER_MEDAL_SHOW_ANCHOR)
+            }
+            val homeFeedItemDecor = query("homeFeedItemDecor", log) {
+                scanHomeFeedItemDecor(bridge)
+            }
+            val favBannerCarousel = query("favBannerCarousel", log) {
+                scanUniqueStringMethod(bridge, FAV_BANNER_CAROUSEL_ANCHOR)
+                    ?.takeIf { it.paramTypes.size == 1 }
+            }
+            val favAgentAb = query("favAgentAb", log) {
+                scanUniqueStringMethod(bridge, FAV_AGENT_AB_ANCHOR)
+                    ?.takeIf { it.paramTypes.isEmpty() }
+            }
+            val favBannerSetup = query("favBannerSetup", log) {
+                scanFavBannerSetup(bridge)
+            }
+            val mineHeaderBindData = query("mineHeaderBind", log) { scanMineHeaderBind(bridge) }
+            val mineHeaderBind = mineHeaderBindData?.toRef()
+            val mineBadgeField = query("mineBadgeField", log) {
+                scanMineBadgeField(bridge, mineHeaderBindData?.declaredClassName)
+            }
+            val audiobookBind = query("audiobookBind", log) { scanAudiobookBind(bridge) }
+            val mineFreeListenTile = query("mineFreeListenTile", log) { scanMineFreeListenTile(bridge) }
+            val mineFreeListenBind = mineFreeListenTile?.first
+            val mineFreeListenInit = mineFreeListenTile?.second
+            val queueBannerPair = query("queueBanner", log) { scanQueueBanner(bridge) }
+            val queueBannerUpdate = queueBannerPair?.first
+            val queueBannerField = queueBannerPair?.second
+            val playbarTrialPair = query("playbarTrial", log) { scanPlaybarTrial(bridge) }
+            val playbarTrialMethod = playbarTrialPair?.first
+            val playbarTrialField = playbarTrialPair?.second
+            val updateManagerClass = query("updateManagerClass", log) { scanUpdateManagerClass(bridge) }
+            val singerDetailViewClass = query("singerDetailViewClass", log) { scanSingerDetailViewClass(bridge) }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -78,7 +142,31 @@ internal object DexKitScanner {
                 homePromoCardPrepareMethod = homePromoCardPrepare,
                 homeOperationRenderMethod = homeOperationRender,
                 rewardQualificationMethod = rewardQualification,
-                rewardSubmitMethod = rewardSubmit
+                rewardSubmitMethod = rewardSubmit,
+                homeFreeListenAddMethod = homeFreeListenAdd,
+                vipContactShowMethod = vipContactShow,
+                homeKingKongUpdateMethod = homeKingKongUpdate,
+                mineLinkLoadMethod = mineLinkLoad,
+                playerMedalShowMethod = playerMedalShow,
+                homeFeedItemDecorMethod = homeFeedItemDecor,
+                favBannerCarouselMethod = favBannerCarousel,
+                favAgentAbMethod = favAgentAb,
+                favBannerSetupMethod = favBannerSetup,
+                homeBadgeGetterMethod = homeBadgeGetter,
+                homeOperationSlotField = homeOperationSlotField,
+                mineHeaderBindMethod = mineHeaderBind,
+                mineBadgeField = mineBadgeField,
+                audiobookBindMethod = audiobookBind,
+                mineFreeListenBindMethod = mineFreeListenBind,
+                mineFreeListenInitMethod = mineFreeListenInit,
+                queueBannerUpdateMethod = queueBannerUpdate,
+                queueBannerField = queueBannerField,
+                playbarTrialMethod = playbarTrialMethod,
+                playbarTrialField = playbarTrialField,
+                listenPromptRootField = listenPromptRootField,
+                listenPromptBindMethod = listenPromptBind,
+                updateManagerClass = updateManagerClass,
+                singerDetailViewClass = singerDetailViewClass
             )
         }
 
@@ -246,23 +334,285 @@ internal object DexKitScanner {
         }.singleOrNull()?.toRef()
     }
 
+    private fun scanHomeFreeListenAdd(bridge: DexKitBridge): MethodRef? {
+        val methods = bridge.getClassData(HEADER_LAYOUT_CLASS)?.methods.orEmpty()
+        return methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.paramCount == 0 &&
+                m.returnTypeName == "void" &&
+                m.usingStrings.any { it == FREE_LISTEN_TEXT }
+        }.singleOrNull()?.toRef()
+    }
+
+    private fun scanVipContactShow(bridge: DexKitBridge): MethodRef? =
+        bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(VIP_CONTACT_PACKAGE)
+                .matcher(MethodMatcher.create().usingStrings(VIP_CONTACT_SHOW_ANCHOR))
+        ).filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "boolean" &&
+                m.paramTypeNames == listOf(VIP_CONTACT_PARAM_CLASS)
+        }.singleOrNull()?.toRef()
+
+    private fun scanHomeBadgeGetter(bridge: DexKitBridge): MethodRef? {
+        val refreshMethod = bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(KugouTargets.FeedAd.BINDER_PACKAGE)
+                .matcher(MethodMatcher.create().usingStrings(NAMEPLATE_REFRESH_ANCHOR))
+        ).singleOrNull() ?: return null
+        return refreshMethod.invokes.filter { inv ->
+            inv.declaredClassName == KugouTargets.HomePromo.HOME_QUICK_HOLDER &&
+                !Modifier.isStatic(inv.modifiers) &&
+                inv.paramCount == 0 &&
+                inv.returnTypeName == PLATE_IMAGE_VIEW
+        }.distinctBy { it.descriptor }.singleOrNull()?.toRef()
+    }
+
+    private fun scanHomeOperationSlotField(renderData: MethodData?): FieldRef? =
+        renderData?.usingFields.orEmpty()
+            .filter {
+                it.usingType == FieldUsingType.Write &&
+                    it.field.declaredClassName == KugouTargets.HomePromo.HOME_QUICK_HOLDER &&
+                    !Modifier.isStatic(it.field.modifiers) &&
+                    it.field.typeName == "android.widget.LinearLayout"
+            }
+            .map { it.field }
+            .distinctBy { it.descriptor }
+            .singleOrNull()
+            ?.toRef()
+
+    private fun scanMineHeaderBind(bridge: DexKitBridge): MethodData? =
+        bridge.findMethod(
+            FindMethod.create().matcher(
+                MethodMatcher.create()
+                    .usingStrings(listOf("mUserInfoHelper", "mPendantMgr"), StringMatchType.Equals)
+                    .returnType("void")
+                    .paramCount(3)
+            )
+        ).filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.paramTypeNames.size == 3 &&
+                m.paramTypeNames[0] == "android.view.View" &&
+                m.paramTypeNames[1] == KugouTargets.MinePromo.USER_INFO_HELPER
+        }.singleOrNull()
+
+    private fun scanMineBadgeField(bridge: DexKitBridge, ownerClassName: String?): FieldRef? {
+        if (ownerClassName.isNullOrBlank()) return null
+        val methods = bridge.getClassData(ownerClassName)?.methods.orEmpty()
+        val soloFields = methods.mapNotNull { m ->
+            val used = m.usingFields
+                .map { it.field }
+                .filter {
+                    it.declaredClassName == ownerClassName &&
+                        !Modifier.isStatic(it.modifiers) &&
+                        it.typeName == PLATE_IMAGE_VIEW
+                }
+                .distinctBy { it.descriptor }
+            if (used.size == 1) used.single() else null
+        }.distinctBy { it.descriptor }
+        return soloFields.singleOrNull()?.toRef()
+    }
+
+    private fun scanAudiobookBind(bridge: DexKitBridge): MethodRef? =
+        bridge.findMethod(
+            FindMethod.create().matcher(
+                MethodMatcher.create().usingStrings(AUDIOBOOK_BIND_ANCHOR)
+            )
+        ).filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "void" &&
+                m.paramCount == 1
+        }.singleOrNull()?.toRef()
+
+    private fun scanMineFreeListenTile(bridge: DexKitBridge): Pair<MethodRef, MethodRef?>? {
+        val tileName = bridge.findField(
+            FindField.create()
+                .searchPackages(MINE_TILE_PACKAGE)
+                .matcher(FieldMatcher.create().type(ALL_DAY_PROGRESS_VIEW))
+        ).map { it.declaredClassName }.distinct().singleOrNull() ?: return null
+        val tileCls = bridge.getClassData(tileName) ?: return null
+        val bind = tileCls.methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "void" &&
+                m.paramCount == 1 &&
+                m.usingStrings.any { it == FREE_LISTEN_TEXT }
+        }.singleOrNull()?.toRef() ?: return null
+        val init = tileCls.methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "void" &&
+                m.paramTypeNames == listOf("android.view.View") &&
+                m.usingFields.any { u ->
+                    u.usingType == FieldUsingType.Write &&
+                        u.field.declaredClassName == tileName &&
+                        u.field.typeName == ALL_DAY_PROGRESS_VIEW
+                }
+        }.singleOrNull()?.toRef()
+        return bind to init
+    }
+
+    private fun scanQueueBanner(bridge: DexKitBridge): Pair<MethodRef, FieldRef>? {
+        val methods = bridge.getClassData(KugouTargets.PlayerPromo.QUEUE_LAYOUT)?.methods.orEmpty()
+        val updateData = methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "void" &&
+                m.paramTypeNames == listOf("boolean") &&
+                m.invokes.any { it.declaredClassName == KGUI_RELATIVE_LAYOUT && it.methodName == "setCorner" }
+        }.singleOrNull() ?: return null
+        val bannerField = updateData.usingFields
+            .map { it.field }
+            .filter {
+                it.declaredClassName == KugouTargets.PlayerPromo.QUEUE_LAYOUT &&
+                    !Modifier.isStatic(it.modifiers) &&
+                    it.typeName == "android.view.View"
+            }
+            .distinctBy { it.descriptor }
+            .singleOrNull()
+            ?.toRef() ?: return null
+        return updateData.toRef() to bannerField
+    }
+
+    private fun scanPlaybarTrial(bridge: DexKitBridge): Pair<MethodRef, FieldRef>? {
+        val cls = bridge.findClass(
+            FindClass.create().searchPackages(PLAYBAR_PACKAGE)
+        ).filter { c ->
+            !Modifier.isAbstract(c.modifiers) &&
+                c.fields.any { !Modifier.isStatic(it.modifiers) && it.typeName == "android.widget.PopupWindow" } &&
+                c.fields.any { !Modifier.isStatic(it.modifiers) && it.typeName == SINGLE_LINE_LYRIC_VIEW }
+        }.singleOrNull() ?: return null
+        val trialData = cls.methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "boolean" &&
+                m.paramTypeNames == listOf("long", "long", "long")
+        }.singleOrNull() ?: return null
+        val trialField = trialData.usingFields
+            .map { it.field }
+            .filter {
+                it.declaredClassName == cls.name &&
+                    !Modifier.isStatic(it.modifiers) &&
+                    it.typeName == "android.widget.TextView"
+            }
+            .distinctBy { it.descriptor }
+            .singleOrNull()
+            ?.toRef() ?: return null
+        return trialData.toRef() to trialField
+    }
+
+    private fun scanListenPromptRootField(showData: MethodData?): FieldData? =
+        showData?.usingFields.orEmpty()
+            .map { it.field }
+            .filter {
+                it.declaredClassName == KugouTargets.PlayerPromo.LISTEN_PROMPT_DELEGATE &&
+                    !Modifier.isStatic(it.modifiers) &&
+                    it.typeName == "android.view.View"
+            }
+            .distinctBy { it.descriptor }
+            .singleOrNull()
+
+    private fun scanListenPromptBind(bridge: DexKitBridge, rootField: FieldData?): MethodRef? {
+        if (rootField == null) return null
+        val methods = bridge.getClassData(KugouTargets.PlayerPromo.LISTEN_PROMPT_DELEGATE)?.methods.orEmpty()
+        return methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "void" &&
+                m.paramTypeNames == listOf("android.view.View") &&
+                m.usingFields.any { u ->
+                    u.usingType == FieldUsingType.Write && u.field.descriptor == rootField.descriptor
+                }
+        }.singleOrNull()?.toRef()
+    }
+
+    private fun scanUpdateManagerClass(bridge: DexKitBridge): String? {
+        val candidates = bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(UPGRADE_PACKAGE)
+                .matcher(MethodMatcher.create().usingStrings(UPDATE_PROMPT_ANCHOR))
+        ).map { it.declaredClassName }.distinct()
+        return candidates.filter { clsName ->
+            bridge.getClassData(clsName)?.methods.orEmpty().any { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    m.returnTypeName == "void" &&
+                    m.paramCount == 3 &&
+                    m.paramTypeNames[0] == "android.app.Activity" &&
+                    m.paramTypeNames[2] == "boolean"
+            }
+        }.singleOrNull()
+    }
+
+    private fun scanSingerDetailViewClass(bridge: DexKitBridge): String? =
+        bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(SINGER_DETAIL_VIEW_PACKAGE)
+                .matcher(MethodMatcher.create().usingStrings(SINGER_PAGE_BANNER_ANCHOR))
+        ).map { it.declaredClassName }.distinct().singleOrNull()
+
+    private fun scanHomeFeedItemDecor(bridge: DexKitBridge): MethodRef? =
+        bridge.findMethod(
+            FindMethod.create().matcher(
+                MethodMatcher.create().usingStrings(HOME_FEED_DECOR_ANCHOR)
+            )
+        ).filter { it.methodName == "getItemOffsets" }.singleOrNull()?.toRef()
+
+    private fun scanFavBannerSetup(bridge: DexKitBridge): MethodRef? {
+        val owner = bridge.findMethod(
+            FindMethod.create().matcher(
+                MethodMatcher.create().usingStrings(FAV_RADAR_BANNER_ANCHOR)
+            )
+        ).singleOrNull()?.declaredClass ?: return null
+        return owner.methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "void" &&
+                m.paramTypeNames == listOf(KugouTargets.PlayerPromo.FEE_STRENGTHEN_BAR_VIEW, "boolean")
+        }.singleOrNull()?.toRef()
+    }
+
     /**
      * 按「方法体引用了某条全 DEX 唯一的字符串」定位方法。
      *
      * 这些字符串是宿主自己的日志 tag / 固定文案，跨版本基本稳定；
      * 命中数必须恰好为 1，否则视为不可靠直接放弃（宁可丢一条，不误挂）。
      */
-    private fun scanUniqueStringMethod(bridge: DexKitBridge, anchor: String): MethodRef? =
+    private fun scanUniqueStringMethodData(bridge: DexKitBridge, anchor: String): MethodData? =
         bridge.findMethod(
             FindMethod.create().matcher(MethodMatcher.create().usingStrings(anchor))
-        ).singleOrNull()?.toRef()
+        ).singleOrNull()
 
-    /** 以下锚点均在 20.6.4 / 20.8.8 两个 APK 上实测唯一。 */
+    private fun scanUniqueStringMethod(bridge: DexKitBridge, anchor: String): MethodRef? =
+        scanUniqueStringMethodData(bridge, anchor)?.toRef()
+
+    /** 以下锚点均在 20.6.4 / 20.8.8 两个 APK 上实测唯一（20.8.8 新增特性除外）。 */
+    private const val HEADER_LAYOUT_CLASS = "com.kugou.android.app.newtingtab.widget.TingRecCardHeaderLayout"
+    private const val FREE_LISTEN_TEXT = "免费听"
+    private const val VIP_CONTACT_PACKAGE = "com.kugou.framework.musicfees.vip.contact"
+    private const val VIP_CONTACT_PARAM_CLASS = "com.kugou.framework.musicfees.vip.contact.IParam"
+    private const val VIP_CONTACT_SHOW_ANCHOR = "showContact must in main thread!"
+    private const val HOME_KINGKONG_UPDATE_ANCHOR = "updateHomeKingKongGuessYouLikeAd step2"
+    private const val MINE_LINK_LOAD_ANCHOR = "load start force:"
+    private const val PLAYER_MEDAL_SHOW_ANCHOR = "isShow 未打开播放页，不显示"
+    private const val HOME_FEED_DECOR_ANCHOR = "TingRecMainMultiAdapter"
+    private const val FAV_BANNER_CAROUSEL_ANCHOR = "desiredEntries"
+    private const val FAV_AGENT_AB_ANCHOR = "TMEAB0Myfavorite0agentban"
+    private const val FAV_RADAR_BANNER_ANCHOR = "进入红心雷达探索更多心动歌曲"
     private const val LISTEN_PROMPT_SHOW_ANCHOR = "show type:"
     private const val HOME_BADGE_BIND_ANCHOR = "NameplateContainer updateView"
     private const val HOME_PROMO_CARD_ANCHOR = "prepareShow cardview"
     private const val HOME_OPERATION_RENDER_ANCHOR = "renderOperationAd"
+    private const val NAMEPLATE_REFRESH_ANCHOR = "NameplateContainer refreshContacts, holder="
+    private const val AUDIOBOOK_BIND_ANCHOR = "onVipStateDone-same return:"
+    private const val UPDATE_PROMPT_ANCHOR = "update dialog prompt interval: "
+    private const val SINGER_PAGE_BANNER_ANCHOR = "singer_page_banner"
+    private const val PLATE_IMAGE_VIEW = "com.kugou.android.plate.widget.PlateImageView"
+    private const val MINE_TILE_PACKAGE = "com.kugou.android.app.mine.tile"
+    private const val ALL_DAY_PROGRESS_VIEW = "com.kugou.android.app.mine.widget.AllDayBannerProgressView"
+    private const val KGUI_RELATIVE_LAYOUT = "com.kugou.uilib.widget.layout.relativelayout.KGUIRelativeLayout"
+    private const val PLAYBAR_PACKAGE = "com.kugou.android.app.playbar"
+    private const val SINGLE_LINE_LYRIC_VIEW = "com.kugou.framework.lyric3.SingleLineLyricView"
+    private const val UPGRADE_PACKAGE = "com.kugou.version.upgrade"
+    private const val SINGER_DETAIL_VIEW_PACKAGE = "com.kugou.android.netmusic.bills.singer.detail.ui.view"
 
     private fun MethodData.toRef(): MethodRef =
         MethodRef(declaredClassName, methodName, paramTypeNames)
+
+    private fun FieldData.toRef(): FieldRef =
+        FieldRef(declaredClassName, name)
 }

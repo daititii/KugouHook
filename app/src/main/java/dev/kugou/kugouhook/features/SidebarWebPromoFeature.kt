@@ -35,23 +35,23 @@ class SidebarWebPromoFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         val hookId = "web.sidebarPromo"
-        val fragmentClass = ctx.resolver.findClass(KugouTargets.V20889.SIDEBAR_FRAGMENT)
+        val fragmentClass = ctx.resolver.findClass(KugouTargets.SidebarWeb.FRAGMENT)
         if (fragmentClass == null) {
             if (ctx.profile == HostProfile.V20649) {
                 ctx.log.info(
-                    "${KugouTargets.V20889.SIDEBAR_FRAGMENT} not present on ${ctx.hostVersionCode} " +
+                    "${KugouTargets.SidebarWeb.FRAGMENT} not present on ${ctx.hostVersionCode} " +
                         "(new in 20.8.8)"
                 )
             } else {
-                ctx.hooks.reportLoss(hookId, "${KugouTargets.V20889.SIDEBAR_FRAGMENT} not found")
+                ctx.hooks.reportLoss(hookId, "${KugouTargets.SidebarWeb.FRAGMENT} not found")
             }
             return
         }
 
-        val x5WebView = ctx.resolver.findClass(KugouTargets.V20889.X5_WEBVIEW)
-        val valueCallback = ctx.resolver.findClass(KugouTargets.V20889.X5_VALUE_CALLBACK)
+        val x5WebView = ctx.resolver.findClass(KugouTargets.SidebarWeb.X5_WEBVIEW)
+        val valueCallback = ctx.resolver.findClass(KugouTargets.SidebarWeb.X5_VALUE_CALLBACK)
         val getWebView = runCatching {
-            fragmentClass.getMethod(KugouTargets.V20889.SIDEBAR_GET_WEBVIEW)
+            fragmentClass.getMethod(KugouTargets.SidebarWeb.GET_WEBVIEW)
                 .apply { isAccessible = true }
         }.getOrNull()
         val evaluateJs = if (x5WebView != null && valueCallback != null) {
@@ -75,12 +75,12 @@ class SidebarWebPromoFeature : Feature {
             !Modifier.isStatic(method.modifiers) &&
                 method.returnType == java.lang.Void.TYPE &&
                 method.parameterCount == 0 &&
-                method.name == KugouTargets.V20889.SIDEBAR_PAGE_FINISHED
+                method.name == KugouTargets.SidebarWeb.PAGE_FINISHED
         }
         if (onPageFinished == null) {
             ctx.hooks.reportLoss(
                 "$hookId.pageFinished",
-                "${KugouTargets.V20889.SIDEBAR_PAGE_FINISHED}() not found"
+                "${KugouTargets.SidebarWeb.PAGE_FINISHED}() not found"
             )
         } else {
             onPageFinished.isAccessible = true
@@ -101,7 +101,7 @@ class SidebarWebPromoFeature : Feature {
                 method.parameterCount == 3 &&
                 method.parameterTypes[1] == Integer.TYPE &&
                 method.parameterTypes[2] == Integer.TYPE &&
-                method.name == KugouTargets.V20889.SIDEBAR_PAGE_SELECTED
+                method.name == KugouTargets.SidebarWeb.PAGE_SELECTED
         }
         if (onPageVisible != null) {
             onPageVisible.isAccessible = true

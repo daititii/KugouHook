@@ -16,7 +16,6 @@ class SplashAdFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         val dispatcherName = ctx.symbols.splashDispatcherClass
-            ?: if (ctx.isAuditedVersion) KugouTargets.Splash.DISPATCHER else null
         val dispatcher = dispatcherName?.let { ctx.resolver.findClass(it) }
         val listener = ctx.resolver.findClass(KugouTargets.Splash.LISTENER)
         if (dispatcher == null || listener == null || !listener.isAssignableFrom(dispatcher) ||

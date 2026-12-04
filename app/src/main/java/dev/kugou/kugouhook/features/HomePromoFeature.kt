@@ -6,16 +6,14 @@ import android.widget.ImageView
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.targets.KugouTargets
-import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 推荐页/首页的会员推广与广告入口清理：
- * - 快捷入口 VIP 角标（`vip.ui.homeBadge`，跨版本）
- * - 推荐页定时促销卡片预备（`vip.ui.homePromoCard`，跨版本）
- * - 推荐页顶部运营推广槽位（`vip.ui.carrierOperation`，跨版本）
- * - 顶栏第 2 个图标位的网赚 icon 广告（`vip.ui.homeMstcIcon`，跨版本）
- * - 推荐页运营商积分兑换气泡（`vip.ui.carrierBubble`，仅已审计版本）
+ * 推荐页/首页的会员推广与广告入口清理（单轨跨版本语义定位）：
+ * - 快捷入口 VIP 角标（`vip.ui.homeBadge`）
+ * - 推荐页定时促销卡片预备（`vip.ui.homePromoCard`）
+ * - 推荐页顶部运营推广槽位（`vip.ui.carrierOperation`）
+ * - 顶栏第 2 个图标位的网赚 icon 广告（`vip.ui.homeMstcIcon`）
  */
 class HomePromoFeature(
     private val guard: ViewVisibilityGuard
@@ -25,7 +23,6 @@ class HomePromoFeature(
 
     private val seenBadge = AtomicBoolean()
     private val seenPromo = AtomicBoolean()
-    private val seenCarrierBubble = AtomicBoolean()
     private val seenCarrierOperation = AtomicBoolean()
     private val seenCarrierOperationText = AtomicBoolean()
     private val seenHomeMstcIcon = AtomicBoolean()
@@ -33,83 +30,65 @@ class HomePromoFeature(
     override fun install(ctx: FeatureContext) {
         installHomeMstcIcon(ctx)
         guard.ensureInstalled(ctx)
-        if (ctx.isAuditedVersion) {
-            installHomeBadge(ctx)
-            installHomePromoCard(ctx)
-            installCarrierHooks(ctx)
-        } else {
-            installHomeBadgeCrossVersion(ctx)
-            installHomePromoCardCrossVersion(ctx)
-            installHomeOperationCrossVersion(ctx)
-        }
+        installHomeBadge(ctx)
+        installHomePromoCard(ctx)
+        installHomeOperation(ctx)
     }
 
     /**
-     * 非审计版本的推荐页 VIP 角标（`vip.ui.homeBadge`）。
+     * 推荐页 VIP 角标（`vip.ui.homeBadge`）。
      *
-     * 绑定方法由 DexKit 按字符串 `NameplateContainer updateView` 定位
-     * （20.6.4 `S6` / 20.8.8 `B8`，签名都是 `void(TingRecQuickBean)`），
-     * 角标控件按版本 id 取；该槽位是「铭牌槽」，会员态会显示真实铭牌，
-     * 所以只按 id 命中才藏，不做「第一个 PlateImageView 就藏」。
+     * 绑定方法与角标 getter 均由 DexKit 语义定位（`NameplateContainer updateView` / `refreshContacts`）；
+     * 该槽位是「铭牌槽」，会员态会显示真实铭牌，仅对拿到的专用 VIP 角标 View 动态登记并隐藏。
      */
-    private fun installHomeBadgeCrossVersion(ctx: FeatureContext) {
+    private fun installHomeBadge(ctx: FeatureContext) {
         val hookId = "vip.ui.homeBadge"
-        val holder = ctx.resolver.findClass(KugouTargets.HomePromo.HOME_QUICK_HOLDER)
-        val itemView = holder?.let { runCatching { it.getField("itemView") }.getOrNull() }
         val method = ctx.symbols.homeBadgeBindMethod?.resolve(ctx.resolver)
-        if (itemView == null || !View::class.java.isAssignableFrom(itemView.type) || method == null) {
-            ctx.hooks.reportLoss(hookId, "home badge bind not resolved")
+        val getter = ctx.symbols.homeBadgeGetterMethod?.resolve(ctx.resolver)
+        if (method == null || getter == null) {
+            ctx.hooks.reportLoss(hookId, "home badge bind/getter not resolved (${ctx.symbols.summary()})")
             return
         }
-        val badgeId = KugouTargets.V20889.HOME_VIP_BADGE_ID
-        guard.registerBadgeId(badgeId)
         ctx.hooks.install(hookId, method) { chain ->
             val result = chain.proceed()
-            val root = itemView.get(chain.thisObject) as? View
-            guard.hideBadge(
-                root?.findViewById<View>(badgeId) as? ImageView,
-                seenBadge,
-                "home VIP badge",
-                ctx.log
-            )
+            val badge = runCatching { getter.invoke(chain.thisObject) as? ImageView }.getOrNull()
+            if (badge != null) {
+                guard.registerBadgeId(badge.id)
+                guard.hideBadge(badge, seenBadge, "home VIP badge", ctx.log)
+            }
             result
         }
     }
 
     /**
-     * 非审计版本的快捷入口下方运营推广槽位（`vip.ui.carrierOperation`）。
+     * 快捷入口下方运营推广槽位（`vip.ui.carrierOperation`）。
      *
-     * 方法由字符串 `renderOperationAd` 定位（20.6.4 `#y7` / 20.8.8 `#b9`），
-     * 内部将 `ViewStub` 展开并填充 `HomeUserInfoAdBean` 到 `V20889.HOME_OPERATION_AD_ID`。
+     * 渲染方法由 `renderOperationAd` 定位，槽位 `LinearLayout` 字段由 DexKit 从其写入字段提取，
+     * 不依赖版本变动的资源 ID 或混淆字段名。
      */
-    private fun installHomeOperationCrossVersion(ctx: FeatureContext) {
+    private fun installHomeOperation(ctx: FeatureContext) {
         val hookId = "vip.ui.carrierOperation"
-        val holder = ctx.resolver.findClass(KugouTargets.HomePromo.HOME_QUICK_HOLDER)
-        val itemView = holder?.let { runCatching { it.getField("itemView") }.getOrNull() }
         val bindMethod = ctx.symbols.homeOperationRenderMethod?.resolve(ctx.resolver)
-        if (itemView == null || !View::class.java.isAssignableFrom(itemView.type) || bindMethod == null) {
-            ctx.hooks.reportLoss(hookId, "home operation render method not resolved")
+        val slotField = ctx.symbols.homeOperationSlotField?.resolve(ctx.resolver)
+            ?.takeIf { ViewGroup::class.java.isAssignableFrom(it.type) }
+        if (bindMethod == null || slotField == null) {
+            ctx.hooks.reportLoss(hookId, "home operation render/slot not resolved (${ctx.symbols.summary()})")
             return
         }
-        val expectedId = KugouTargets.V20889.HOME_OPERATION_AD_ID
         ctx.hooks.install(hookId, bindMethod, requireVoid = true) { chain ->
             val result = chain.proceed()
-            val root = itemView.get(chain.thisObject) as? View
-            val view = root?.findViewById<ViewGroup>(expectedId)
-            handleOperationSlot(view, expectedId, ctx)
+            val view = runCatching { slotField.get(chain.thisObject) as? ViewGroup }.getOrNull()
+            handleOperationSlot(view, ctx)
             result
         }
     }
 
-    /**
-     * 非审计版本的「广告 VIP 自动起播卡」预备（`vip.ui.homePromoCard`）。
-     * 方法由字符串 `prepareShow cardview` 定位（20.6.4 `pc5.j#J` / 20.8.8 `ei5.j#J`）。
-     */
-    private fun installHomePromoCardCrossVersion(ctx: FeatureContext) {
+    /** 「广告 VIP 自动起播卡」预备（`vip.ui.homePromoCard`），由 `prepareShow cardview` 定位。 */
+    private fun installHomePromoCard(ctx: FeatureContext) {
         val hookId = "vip.ui.homePromoCard"
         val method = ctx.symbols.homePromoCardPrepareMethod?.resolve(ctx.resolver)
         if (method == null) {
-            ctx.hooks.reportLoss(hookId, "home VIP promo card prepare not resolved")
+            ctx.hooks.reportLoss(hookId, "home VIP promo card prepare not resolved (${ctx.symbols.summary()})")
             return
         }
         ctx.hooks.install(hookId, method, requireVoid = true) {
@@ -118,76 +97,8 @@ class HomePromoFeature(
         }
     }
 
-    private fun installHomeBadge(ctx: FeatureContext) {
-        val hookId = "vip.ui.homeBadge"
-        val holder = ctx.resolver.findClass(KugouTargets.HomePromo.HOME_QUICK_HOLDER)
-        val bean = ctx.resolver.findClass(KugouTargets.HomePromo.TING_REC_QUICK_BEAN)
-        val method = if (holder != null && bean != null) {
-            ctx.resolver.findExactVoid(holder, KugouTargets.HomePromo.HOME_BADGE_BIND_METHOD, bean)
-        } else null
-        val itemView = holder?.let { runCatching { it.getField("itemView") }.getOrNull() }
-        if (itemView == null || !View::class.java.isAssignableFrom(itemView.type)) {
-            ctx.hooks.reportLoss(hookId, "ViewHolder.itemView not found")
-            return
-        }
-
-        ctx.hooks.install(hookId, method?.takeUnless { Modifier.isStatic(it.modifiers) }, requireVoid = true) { chain ->
-            val result = chain.proceed()
-            val root = itemView.get(chain.thisObject) as? View
-            val badge = root?.findViewById<View>(KugouTargets.HomePromo.HOME_VIP_BADGE_ID) as? ImageView
-            guard.hideBadge(badge, seenBadge, "home VIP badge", ctx.log)
-            result
-        }
-    }
-
-    private fun installHomePromoCard(ctx: FeatureContext) {
-        val method = ctx.resolver.findClass(KugouTargets.HomePromo.HOME_PROMO_PREPARE_CLASS)?.let {
-            ctx.resolver.findExactVoid(it, KugouTargets.HomePromo.HOME_PROMO_PREPARE_METHOD)
-        }
-        ctx.hooks.install("vip.ui.homePromoCard", method, requireVoid = true) {
-            if (seenPromo.compareAndSet(false, true)) ctx.log.info("suppressed home VIP promo card preparation")
-            null
-        }
-    }
-
-    private fun installCarrierHooks(ctx: FeatureContext) {
-        val holder = ctx.resolver.findClass(KugouTargets.HomePromo.HOME_QUICK_HOLDER)
-        val data = holder?.let { ctx.resolver.findDeclaredField(it, KugouTargets.HomePromo.CARRIER_DATA_FIELD) }
-        val copy = data?.type?.let { ctx.resolver.findDeclaredField(it, KugouTargets.HomePromo.CARRIER_REC_TEXT_FIELD) }
-            ?.takeIf { it.type == String::class.java }
-        val bubble = holder?.let { ctx.resolver.findExactVoid(it, KugouTargets.HomePromo.CARRIER_BUBBLE_METHOD) }
-        if (data == null || copy == null) {
-            ctx.hooks.reportLoss("vip.ui.carrierBubble", "quick-item text model not found")
-        } else {
-            ctx.hooks.install("vip.ui.carrierBubble", bubble, requireVoid = true) { chain ->
-                if (isCarrierPromo(data.get(chain.thisObject)?.let { copy.get(it) as? String }.orEmpty())) {
-                    if (seenCarrierBubble.compareAndSet(false, true)) {
-                        ctx.log.info("suppressed carrier exchange bubble")
-                    }
-                    null
-                } else {
-                    chain.proceed()
-                }
-            }
-        }
-
-        val slot = holder?.let { ctx.resolver.findDeclaredField(it, KugouTargets.HomePromo.OPERATION_SLOT_FIELD) }
-            ?.takeIf { ViewGroup::class.java.isAssignableFrom(it.type) }
-        if (slot == null) {
-            ctx.hooks.reportLoss("vip.ui.carrierOperation", "quick-item operation slot not found")
-            return
-        }
-        val bindMethod = ctx.resolver.findExactVoid(holder, KugouTargets.HomePromo.OPERATION_BIND_METHOD)
-        ctx.hooks.install("vip.ui.carrierOperation", bindMethod, requireVoid = true) { chain ->
-            val result = chain.proceed()
-            val view = slot.get(chain.thisObject) as? ViewGroup
-            handleOperationSlot(view, KugouTargets.HomePromo.HOME_OPERATION_AD_ID, ctx)
-            result
-        }
-    }
-
-    private fun handleOperationSlot(view: ViewGroup?, expectedId: Int, ctx: FeatureContext) {
-        if (view?.id != expectedId) return
+    private fun handleOperationSlot(view: ViewGroup?, ctx: FeatureContext) {
+        if (view == null) return
         val tag = view.tag
         val text = tag?.takeIf {
             it.javaClass.simpleName == KugouTargets.HomePromo.OPERATION_BEAN_SIMPLE_NAME
@@ -209,24 +120,12 @@ class HomePromoFeature(
         }
     }
 
-    /**
-     * 推荐页顶栏第 2 个图标位的「网赚 icon」广告（`home_mstc_icon`）。
-     * `HomeMstcIconHelper#l(int)`（20.8.8 为 `p(int)`）是唯一请求入口，早退后顶栏保持原生 T 恤入口。
-     */
+    /** 推荐页顶栏第 2 个图标位的「网赚 icon」广告（`home_mstc_icon`）。 */
     private fun installHomeMstcIcon(ctx: FeatureContext) {
         val hookId = "vip.ui.homeMstcIcon"
-        val resolved = ctx.symbols.homeMstcRequestMethod?.resolve(ctx.resolver)
-        val method = resolved ?: if (ctx.isAuditedVersion) {
-            ctx.resolver.findClass(KugouTargets.HomePromo.HOME_MSTC_HELPER)?.let { helper ->
-                ctx.resolver.findExactVoid(
-                    helper,
-                    KugouTargets.HomePromo.HOME_MSTC_REQUEST_METHOD,
-                    Integer.TYPE
-                )
-            }
-        } else null
+        val method = ctx.symbols.homeMstcRequestMethod?.resolve(ctx.resolver)
         if (method == null) {
-            ctx.hooks.reportLoss(hookId, "HomeMstcIconHelper request(int) not found")
+            ctx.hooks.reportLoss(hookId, "HomeMstcIconHelper request(int) not resolved (${ctx.symbols.summary()})")
             return
         }
         ctx.hooks.install(hookId, method, requireVoid = true) { _ ->
@@ -236,10 +135,6 @@ class HomePromoFeature(
             null
         }
     }
-
-    private fun isCarrierPromo(text: String): Boolean =
-        ("运营商" in text || "移动积分" in text || "联通积分" in text || "电信积分" in text) &&
-            "会员" in text && ("积分" in text || "领会员" in text)
 
     private fun isOperationPromo(view: View, text: String): Boolean {
         if (text.isBlank()) return false

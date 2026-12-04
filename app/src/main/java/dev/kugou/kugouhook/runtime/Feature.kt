@@ -27,12 +27,23 @@ data class FeatureContext(
     val profile: HostProfile
         get() = when (hostVersionCode) {
             KugouTargets.AUDITED_VERSION_CODE -> HostProfile.V20649
-            KugouTargets.V20889.VERSION_CODE -> HostProfile.V20889
+            KugouTargets.TARGET_VERSION_CODE -> HostProfile.V20889
             else -> HostProfile.UNKNOWN
         }
 
     val profileLabel: String
         get() = if (profile == HostProfile.UNKNOWN) "unknown" else profile.name
+
+    /**
+     * 本轮是否拿到了 DexKit 符号集（缓存命中）。
+     *
+     * 未命中时（`source=pending`，扫描已在后台跑、扫完自动重启）各 Feature
+     * 应把依赖符号的 hook 记为**待生效**而不是 `lost`：
+     * 报 lost 会让 `install summary` 看起来像宿主升级后破了，
+     * 而这只是首启必经的一次性过程。
+     */
+    val hasSymbols: Boolean
+        get() = symbols.resolvedCount() > 0
 }
 
 /**

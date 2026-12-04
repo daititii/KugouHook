@@ -7,7 +7,7 @@
 
 ```
 app/src/main/java/dev/kugou/kugouhook/
-├── KugouModule.kt               薄入口：进程门禁、运行环境装配、委托 FeatureRegistry
+├── KugouModule.kt               薄入口：进程门禁、运行环境装配、只读符号缓存 + 后台扫描与自动重启、委托 FeatureRegistry
 ├── runtime/
 │   ├── Feature.kt               Feature / FeatureContext / FeatureCategory 契约
 │   ├── FeatureRegistry.kt       声明式装配中心：版本策略门禁 + 逐条计时与隔离
@@ -18,14 +18,14 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── Flags.kt                 运行期开关（cache/kugouhook.flags）
 │   └── ApkVersion.kt            从 APK 二进制 manifest 读 versionCode
 ├── targets/
-│   ├── KugouTargets.kt          稳定锚点常量及 20.6.4 已审计版本的回退符号与 0x7f0a... ID
-│   ├── ResolvedSymbols.kt       Tier 3 语义发现结果与 JSON 缓存载体
-│   ├── DexKitLoader.kt          四级 libdexkit.so 加载回退链（适配 onPackageReady 无 Context 阶段）
-│   ├── DexKitScanner.kt         单会话 14 项窄范围语义扫描（接口/日志串/调用拓扑，要求唯一命中）
-│   └── SymbolResolver.kt        指纹缓存（cache/kugouhook.symbols.json）+ 按需调度 DexKitScanner
+│   ├── KugouTargets.kt          稳定宿主类名/包名/协议常量契约（核心功能零混淆名与零 0x7f0a... ID）
+│   ├── ResolvedSymbols.kt       DexKit 40 项语义发现结果（MethodRef / FieldRef）与缓存自检载体
+│   ├── DexKitLoader.kt          四级 libdexkit.so 加载回退链（支持 arm64-v8a / armeabi-v7a 进程自适配）
+│   ├── DexKitScanner.kt         单会话 40 项窄范围语义扫描（接口/日志串/字段类型/调用拓扑，要求唯一命中）
+│   └── SymbolResolver.kt        Split-APK 指纹缓存（cache/kugouhook.symbols.json）：启动只读缓存，扫描走后台线程
 ├── features/
 │   ├── ViewVisibilityGuard.kt   共享 View.setVisibility 守卫（整型 ID 快速路径 + 动态学习 feeBannerId）
-│   ├── FeedAdFeature.kt         推荐流广告：CopyOnWriteArrayList 过滤 + 接口/签名定位广告 binder
+│   ├── FeedAdFeature.kt         推荐流广告：CopyOnWriteArrayList 过滤 + 广告 binder 压扁 0×0 + ItemDecoration 对 GONE 卡片清零间距
 │   ├── MineBannerFeature.kt     「我的」页动态 banner：纯反射唯一类型签名匹配
 │   ├── SplashAdFeature.kt       TME 开屏素材成功回调改走 onNoAD（DexKit 接口发现分发器）
 │   ├── SplashGateFeature.kt     全屏运营推广开屏内容判定门控（DexKit 调用拓扑发现）
@@ -42,7 +42,15 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── MineFreeListenCardFeature.kt 「我的」页全天免费听卡（20.8.8 新增，proceed 后藏专用容器 czy0）
 │   ├── SidebarWebPromoFeature.kt 播放页「听歌回忆」侧栏 H5 推广清理（hook PlayerLeftSlideWebFragment 注入 CSS/JS）
 │   ├── SingerPageBannerFeature.kt 歌手页轮播 singer_page_banner 推广页（按字段类型清空 ads）
-│   └── PlaylistAiSubmitPromoFeature.kt 歌单详情页「AI工具投稿赚赏金」引导条（布局 id/v9z 按页隐藏）
+│   ├── PlaylistAiSubmitPromoFeature.kt 歌单详情页「AI工具投稿赚赏金」引导条（布局 id/v9z 按页隐藏）
+│   ├── FavBannerCarouselFeature.kt 「我喜欢」「最近播放」顶部 ViewFlipper 轮播横幅（VIP 空框 / AIK / 红心雷达 / 蓝宠唤醒）
+│   ├── HomeFreeListenButtonFeature.kt 推荐卡标题栏「▶ 免费听」按钮（按文本藏 `flPlayallViewGroup`，复用为「查看歌单」时恢复）
+│   ├── MiniBarContactFeature.kt   迷你播放栏顶部全套 ContactContainer 推广条（`vip.contact.a` 统一判定放行/拦截）
+│   ├── PlayerCtrlTextEntryFeature.kt 播放页进度条下方引导槽位 `CtrlTextEntryHostView` 永久隐藏
+│   ├── PlayerExtraSlotsFeature.kt 播放页补充广告位（`play_banner` / `playpage_link` getter 返回 null）
+│   ├── PopupAndPendantAdFeature.kt 全屏弹窗与全套悬浮/播放栏宠物挂件（`mobile_window` / `multi_page_pendant*`）
+│   ├── HomeExtraAdSlotsFeature.kt 首页补充广告位与底部栏（`home_kingkong` / `home_op_list` / `mobile_bottom_tab`）
+│   └── MineExtraAdSlotsFeature.kt 「我的」页补充广告位（`task_center_entrance` / `mine_link`）
 └── probes/
     ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe / ui.probe.text / ui.probe.id）
     ├── RewardProbeFeature.kt    激励视频发奖链路观测探针（reward.probe）
@@ -54,14 +62,16 @@ app/src/main/java/dev/kugou/kugouhook/
 
 ## 入口：KugouModule
 
-`onPackageReady` 里按顺序做四件事，任何一步失败都不阻止下一步：
+`onPackageReady` 里按顺序做五件事，任何一步失败都不阻止下一步：
 
 1. **进程门禁**。酷狗有多个进程（`com.kugou.android`、`.support`、`.message`），
    只有主进程名等于包名时才继续。往子进程里注 hook 除了白耗内存没有任何收益。
 2. **开日志**。先于版本检查打开 `cache/kugouhook.log` —— 否则版本判断本身出问题时，
    连"为什么没生效"都查不到。
 3. **读版本号**。读出来**只作参考、不作硬门禁**，见下节。
-4. **委托 `FeatureRegistry.installAll`**。按注册顺序创建每轮会话的 `Feature` 实例并逐条隔离安装，
+4. **只读符号缓存**（不扫描）。缓存未命中时把依赖符号的规则记为 `deferred`，
+   扫描交给后台线程，扫完自动重启一次，见「扫描不在启动路径上」。
+5. **委托 `FeatureRegistry.installAll`**。按注册顺序创建每轮会话的 `Feature` 实例并逐条隔离安装，
    `requiresAuditedVersion = true` 的 UI 控件类规则仅在匹配 `AUDITED_VERSION_CODE` 时安装；最后打一行 `install summary`。
 
 在 `onHotReloading` 中，`hookManager?.unhookAll()` 会先按逆序执行所有已注册的 `onTeardown` 清理（如停止 `AutoClaimFeature` 看门狗线程、清空 `ViewVisibilityGuard`），再将每个句柄的 `Activation` 标记置为失效并调用框架 `unhook()`，最后 `log.close()` 刷盘关闭文件流。
@@ -96,6 +106,7 @@ app/src/main/java/dev/kugou/kugouhook/
 | `HookSite` 所有权 + `Activation` 失活保护 | 防止同一站点重复安装；`unhookAll()` 先置 `active=false` 再调框架退钩，即使框架退钩失败也不触发旧回调 |
 | `onTeardown` 资源清理注册表 | 随 `unhookAll()` 逆序关闭守护线程（`AutoClaimFeature`）与共享视图缓存 |
 | `skipped` 记账 | 目标解析不到或安装抛异常的站点逐条记下，由 `summary()` 汇总成 `lost=[...]` |
+| `deferred` 记账 | 首启无符号缓存时，依赖符号的站点单独记，不计入 `lost`；`summary()` 打成 `deferred=N (symbol scan pending)` |
 | `summary()` 一行摘要 | 宿主升级后不用重新静态审计整个目标集，看这一行就知道退化在哪 |
 | `auditHit()` | 证明 hook 真的在链路上被调用了 |
 | `requireVoid` 守卫 | no-op 型 hook 靠"不 proceed"实现拦截；若目标非 void，框架会把 null 当返回值塞回宿主，表现为 NPE / ClassCastException |
@@ -105,25 +116,48 @@ app/src/main/java/dev/kugou/kugouhook/
 安装失败也会进 `skipped`：目标解析成功但 `module.hook()` 抛了，这是**真丢失**，
 不能因为"找到方法了"就报 `skipped=0`。
 
-## ClassResolver 与混合多版本解析（Hybrid Route A）
+## ClassResolver 与单轨混合跨版本解析
 
-为了同时兼顾**跨版本可用性**与**宿主反调试 (`libFireEye-rqd.so`) 隔离**，目标解析按四层分级：
+为了同时兼顾**跨版本可用性**与**宿主反调试 (`libFireEye-rqd.so`) 隔离**，核心功能按三层解析，不保留版本专属 ID 或混淆名表：
 
 1. **Tier 1（天然稳定）**：不依赖混淆符号（`CopyOnWriteArrayList`、`PAGRefreshHeaderView`、`PlayerFreeModeContentViewX`、`PlayerCard#getAds`）。
-2. **Tier 2（纯反射签名唯一匹配）**：`ClassResolver#findUniqueMethod` / `findUniqueFieldByType` 在稳定宿主类上按参数/返回/字段类型**唯一匹配**，不依赖混淆方法名与 `0x7f0a...` 资源 ID，零 native 依赖（覆盖 `MineBannerFeature`、`SearchAdFeature`、`UpdatePromptFeature`、`PlayerAdFeature.mobileLive`、`PlayerPromoFeature.feeBanner` 等）。
-3. **Tier 3（DexKit 语义发现 + 指纹缓存）**：`SymbolResolver` 按 `hostVersionCode + apkSize + apkMtime + moduleVersionCode` 缓存 `cache/kugouhook.symbols.json`。仅在宿主或模块首次升级（或 `dexkit.rescan=1`）时加载一次 `libdexkit.so` 跑 14 项窄范围语义查询并立即关闭，后续冷启动直接走缓存、零 native 加载。其中 4 项是「方法体引用了某条全 DEX 唯一字符串」的锚点查询（`scanUniqueStringMethod`），用来定位改名后的 Tier 4 入口。`kugouhook.flags` 支持 `dexkit.scan=0` 一键禁用 DexKit 用于真机隔离对比。
-4. **Tier 4（半结构化的版本规则）**：早期这些规则依赖顶层全混淆类与 `0x7f0a...` 控件 ID，
-   因此严格受 `isAuditedVersion` 保护。**20.8.8 起改成两级**：能结构化的（唯一签名、
-   全 DEX 唯一字符串、`View`/`UserInfoHelper` 这类稳定类型组合）在非审计版本上随时解析；
-   只有真正逐版本漂移的资源 ID 与已确认改名的类/方法，收进 `KugouTargets.V20889` 这样的
-   版本 profile。**仍然不做短混淆名兜底**——20.8.8 上 `yk0.g` / `ce.f` / `binder.c`
-   撞名的教训还在，profile 里只允许写「用 rust_ASC 实测确认过」的项。
+2. **Tier 2（纯反射签名/布局语义唯一匹配）**：`ClassResolver#findUniqueMethod` / `findUniqueFieldByType` 在稳定宿主类或内部类上按参数/返回/字段类型**唯一匹配**，局部动态布局（如 `PlaylistAiSubmitPromoFeature`）在宿主局部 ViewTree 按固定文案匹配，零 native 依赖。
+3. **Tier 3（DexKit 语义发现 + 指纹缓存 + 自检）**：`SymbolResolver` 纳入 `base.apk` 与全部 `splitSourceDirs` 的大小与修改时间戳以及模块版本号作为缓存指纹（`cache/kugouhook.symbols.json`）。仅在宿主/模块首次升级或自检失败（`validateCache`）时加载一次 `libdexkit.so` 跑 40 项窄范围语义查询（定位类、`MethodRef` 与 `FieldRef`），后续冷启动直接走缓存、零 native 加载。所有动态隐藏出的控件 ID 均在首次命中后实时向 `ViewVisibilityGuard` 登记，彻底移除 `0x7f0a...` 资源 ID 与混淆名硬编码。
+
+### 扫描不在启动路径上：`loadCached` / `scanAndCache` 两段式
+
+`onPackageReady` 跑在**主线程、开屏还没画完**的时刻，所以这里**只读缓存，绝不同步扫描**。
+
+这条规矩是被实测事故逼出来的：把 40 项扫描内联在 `onPackageReady` 里时，
+真机冷启动 `am start -W` 的 `TotalTime` 从 4.4 秒涨到"不返回"，日志停在
+`dexkit loaded via System.loadLibrary` 之后不动。抓 `/proc/<pid>/wchan` 看到
+**全部线程都是 `do_freezer_trap`** —— 扫描期间宿主被判后台冻结，主线程上的
+native 扫描跟着冻住，直到进程解冻才继续（那次 `install summary` 在 8 分 49 秒后才落盘）。
+用户侧看到的就是"卡在开屏，只能手动重启"。
+
+现在的流程（对齐 `ForbidAd4TieBa` 的 `loadCachedIfUsable` / `manualRescanAsync`）：
+
+| 阶段 | 行为 |
+|---|---|
+| 启动 | `SymbolResolver.loadCached` 校验指纹 + `validateCache`，命中即还原，**不加载 `libdexkit.so`** |
+| 未命中 | 符号集记为 `source=pending`，依赖符号的 hook 走 `HookManager` 的 `deferred` 记账（**不计入 `lost`**），`install summary` 打成 `installed=39 skipped=0 deferred=31 (symbol scan pending)` |
+| 后台 | `kugouhook-symbol-scan` 守护线程（`MIN_PRIORITY`）跑 `scanAndCache`，实测 `scanMs=3806` |
+| 收尾 | **回读缓存确认可复用**后写日志、`log.close()` 落盘，然后发 `getLaunchIntentForPackage` 重启宿主；下一轮直接 `source=cache resolved=40/40` |
+
+两处防回退设计：
+
+- **回读校验**：扫完不直接重启，先用 `loadCached` 确认缓存真能命中，否则跳过重启。
+  少了这一步，写盘失败就会变成"每次启动都扫一遍再重启"的死循环。
+- **60 秒冷却**：`cache/kugouhook.scan` 记录上次尝试时间，兜住"扫描失败 + 宿主被反复拉起"的扫描风暴。
+
+`dexkit.rescan=1` 现在等价于"故意当作未命中"：本轮不读缓存，走后台扫描 + 重启，
+用来在**不重装 APK** 的前提下重跑符号解析。
 
 `ClassResolver` 使用 `ConcurrentHashMap` + `Missing` 哨兵做正负双缓存；`findMethodExactTypes` 用于还原 DexKit 扫描到的精确重载，避免按名字模糊匹配落到错误重载上。
 
 ## 目标契约与版本号单一数据源
 
-- `targets/KugouTargets.kt` 统一承载稳定锚点常量、已审计版本（20.6.4）的回退符号与 `0x7f0a...` 资源 ID，以及按版本号分组的 profile（已实测：`V20889`）。profile 里只放**天生逐版本漂移**的资源 id 和已确认改名的类/方法，hook 逻辑本身不出现版本号分支。
+- `targets/KugouTargets.kt` 统一承载不混淆的宿主稳定锚点常量（以及供 `probes/` 使用的参考常量），core `features/*` 已实现零 `0x7f0a...` ID 与零混淆名分支。
 - 模块版本号以 `app/src/main/resources/META-INF/xposed/module.prop` 为唯一源头，`app/build.gradle.kts` 在配置期读取并注入 `defaultConfig` 与 `BuildConfig`，避免两处版本漂移。
 
 ## features/：核心主线与判据
@@ -455,20 +489,20 @@ k0#o1(KGMusicWrapper)
 | `search_banner` | 搜索首页 banner | ✅ `SearchAdFeature` |
 | `mobile_live` | 播放页 live 卡片 | ✅ `PlayerAdFeature` |
 | `home_mstc_icon` | 首页动态图标 | ✅ `HomePromoFeature` |
-| `home_kingkong` | 首页金刚区广告（仅 20.8.8 登记） | ⚠️ 未验证 |
-| `mine_link` | 「我的」页运营链接（仅 20.8.8 登记） | ⚠️ 未验证 |
-| `home_op_list` | 首页歌单位 | ⚠️ 未验证 |
-| `task_center_entrance` | 任务中心入口 | ⚠️ 未验证 |
-| `multi_page_pendant` | 多页挂件 | ❌ 未处理 |
-| `multi_page_pendant_playbar_pet` | 播放栏宠物挂件 | ❌ 未处理 |
-| `play_banner` | 播放页横幅 | ❌ 未处理 |
-| `playpage_link` | 播放页链接卡 | ❌ 未处理 |
+| `home_kingkong` | 首页金刚区广告（仅 20.8.8 登记） | ✅ `HomeExtraAdSlotsFeature`（清空 `home_kingkong` 数据列表） |
+| `mine_link` | 「我的」页运营链接（仅 20.8.8 登记） | ✅ `MineExtraAdSlotsFeature`（跳过请求并回调 `onLoadFailed()`） |
+| `home_op_list` | 首页歌单位 | ✅ `HomeExtraAdSlotsFeature`（`SpecialRecProtocol$e#b` 返回空列表） |
+| `task_center_entrance` | 任务中心入口 | ✅ `MineExtraAdSlotsFeature`（传入 `null` 结果走默认空态 `DeaultText` 兜底，防 NPE） |
+| `multi_page_pendant` | 多页挂件 | ✅ `PopupAndPendantAdFeature`（阻断 `HomePendantManager` 请求与展示） |
+| `multi_page_pendant_playbar_pet` | 播放栏宠物挂件 | ✅ `PopupAndPendantAdFeature`（拦宠物分发、`TaskCenterPetView#B` 及播放页挂件加载） |
+| `play_banner` | 播放页横幅 | ✅ `PlayerExtraSlotsFeature`（`getPlay_banner()` 返回 null） |
+| `playpage_link` | 播放页链接卡 | ✅ `PlayerExtraSlotsFeature`（`getPlaypage_link()` 返回 null） |
 | `play_card` | 播放页卡片 | ✅ `PlayerAdFeature` |
 | `play_top_bubble` | 播放页顶部气泡 | ✅ `PlayerAdFeature` |
 | `comment_flow` | 评论流广告 | ✅ `CommentAdFeature` |
 | `singer_page_banner` | 歌手页 banner | ✅ `SingerPageBannerFeature`（清空 `ads`，保留听歌记录页） |
-| `mobile_window` | 全屏弹窗广告 | ❌ 未处理 |
-| `mobile_bottom_tab` | 底部 tab 广告 | ❌ 未处理 |
+| `mobile_window` | 全屏弹窗广告 | ✅ `PopupAndPendantAdFeature`（`MobileWindowResult#getAds()` 返回空列表） |
+| `mobile_bottom_tab` | 底部 tab 广告 | ✅ `HomeExtraAdSlotsFeature`（关闭 `isCanShowTab` 并置空网赚/VIP tab 配置） |
 | `mine_page_under_tab_banner` | 「我的」页 tab 下 banner | 仅 20.6.4 登记，20.8.8 已移除；未处理 |
 
 ### 不在登记表里的运营位
@@ -481,6 +515,12 @@ k0#o1(KGMusicWrapper)
 | 首页 / 我的 昵称右侧「靓」徽标 | `VanityNumberGuideAnimationView` 的两个图片加载方法 | ✅ `VanityNumberGuideFeature` |
 | 「我的」页免费听卡（免费听 / 剩余分钟 / 进度 / 查看详情） | `mine.tile.h#Sa(h$e)` → 卡片根 `id/czy0` | ✅ `MineFreeListenCardFeature` |
 | 歌单详情页「歌单品味不错，用AI工具投稿赚赏金」 | 布局 `layout/f10` 根 `id/v9z`；页面 `FragmentViewPlaylist*#c` 后按 id 收 | ✅ `PlaylistAiSubmitPromoFeature` |
+| 首页推荐卡标题右侧「▶ 免费听」 | `TingRecCardHeaderLayout#F()` + `ViewVisibilityGuard` 文本条件守护 | ✅ `HomeFreeListenButtonFeature` |
+| 迷你播放栏顶部全套推广条 | `vip.contact.a` 类字符串字段识别 `VipPlayBarContactContainer` / `VipDiscoveryPlayPageBarContactContainer` | ✅ `MiniBarContactFeature` |
+| 播放页进度条下方引导槽位 | `CtrlTextEntryHostView` `(Any, Function0, Function0) -> void`（`a`/`g`）置 `GONE` | ✅ `PlayerCtrlTextEntryFeature` |
+| 播放页底部 `PlayerListenPanel` 开屏上移动作 | `PlayerListenPanel#setPanelStatus(...)` 拦展示态、置 `GONE` 并跳过动画 | ✅ `PlayerPromoFeature` |
+| 播放页歌手/歌曲勋章星环弹窗 | `he0.a#K()` / `ib0.a#K()`（锚点 `"isShow 未打开播放页，不显示"`）返回 `false` | ✅ `PlayerPromoFeature` |
+| 「我喜欢」「最近播放」顶部轮播条（VIP 空框 / AIK / 红心雷达 / 蓝宠唤醒） | 20.8.8 `pe2.d1#t(List)` 传入空列表 + `pe2.i2#a()` 关 AB；20.6.4 `w92.f#a` 跳过挂载 | ✅ `FavBannerCarouselFeature` |
 
 「首页听书卡开通入口」的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
 整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点；`ProgramBean#canShowLBookVipEntrance`

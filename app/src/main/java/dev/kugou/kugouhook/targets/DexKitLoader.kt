@@ -1,6 +1,7 @@
 package dev.kugou.kugouhook.targets
 
 import android.os.Build
+import android.os.Process
 import dev.kugou.kugouhook.runtime.ModuleLog
 import dev.kugou.kugouhook.runtime.ModuleMeta
 import io.github.libxposed.api.XposedModule
@@ -96,7 +97,7 @@ internal object DexKitLoader {
 
     private fun tryLoadFromApkDirect(module: XposedModule, log: ModuleLog): String? {
         val apkPath = ModuleMeta.ownApkPath(module) ?: return "apkDirect=noApkPath"
-        val abis = Build.SUPPORTED_ABIS.orEmpty()
+        val abis = processAbis()
         var lastErr = "noMatchingAbi"
         for (abi in abis) {
             val spec = "$apkPath!/lib/$abi/$DEXKIT_SO_NAME"
@@ -116,7 +117,7 @@ internal object DexKitLoader {
         val apkFile = File(apkPath)
         if (!apkFile.isFile) return "extract=apkMissing"
 
-        val entryNames = Build.SUPPORTED_ABIS.orEmpty().map { "lib/$it/$DEXKIT_SO_NAME" }
+        val entryNames = processAbis().map { "lib/$it/$DEXKIT_SO_NAME" }
         if (entryNames.isEmpty()) return "extract=emptyAbis"
 
         return runCatching {
@@ -171,6 +172,11 @@ internal object DexKitLoader {
         target.setReadable(true, false)
         target.setExecutable(true, false)
         return target
+    }
+
+    private fun processAbis(): Array<out String> {
+        val abis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
+        return abis?.takeIf { it.isNotEmpty() } ?: Build.SUPPORTED_ABIS.orEmpty()
     }
 
     private fun briefError(t: Throwable?): String =

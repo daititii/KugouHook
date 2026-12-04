@@ -22,21 +22,11 @@ class SplashGateFeature : Feature {
             return
         }
 
-        val resolved = ctx.symbols.splashGateMethod?.resolve(ctx.resolver)?.takeIf {
+        val method = ctx.symbols.splashGateMethod?.resolve(ctx.resolver)?.takeIf {
             it.returnType == java.lang.Boolean.TYPE &&
                 it.parameterTypes.size == 1 &&
                 it.parameterTypes[0] == splashV4
         }
-        val method = resolved ?: if (ctx.isAuditedVersion) {
-            ctx.resolver.findClass(KugouTargets.Splash.CONTENT_GATE_HELPER)?.let { gate ->
-                ctx.resolver.findExactMethod(
-                    gate,
-                    java.lang.Boolean.TYPE,
-                    KugouTargets.Splash.CONTENT_GATE_METHOD,
-                    splashV4
-                )
-            }
-        } else null
 
         if (method == null) {
             ctx.hooks.reportLoss(hookId, "content gate(SplashV4) not found")

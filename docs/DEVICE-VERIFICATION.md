@@ -1111,3 +1111,81 @@ hid playlist AI-submit promo row (FragmentViewPlaylistLocal#c -> 0x7f0a6cd0)
 
 界面复核：该行消失，「播放全部 / 暂无收藏」下面直接是「32首歌曲」，无空档。
 同页的「AI智能推荐相似歌曲 / 去听听」仍然在（未处理）。
+
+## 推荐卡「▶ 免费听」、迷你播放栏推广、进度条下方引导与全部剩余 `ba.d` 广告位（2026-12-04）
+
+- 宿主：`com.kugou.android` 20.8.8（`versionCode 20889`），Android 16 真机（`1b862d7c`）；20.6.4（`20649`）同步按 `rust_ASC` 核对签名，未降级真机验证。
+- DexKit 缓存模式：`SCHEMA_VERSION = 4`，扫描项 16 → **20**，实机冷启动 `symbols: source=cache resolved=20/20`；带 `ad.probe.slots=1` 探针时 `install summary: hooks installed=72 skipped=0`，关闭临时探针、保留 `reward.autoClaim=1` 并安装本地 Release 包（R8）后为 `install summary: hooks installed=71 skipped=0`。
+
+### 第一批：三处实机 UI 残留
+
+1. **首页推荐卡标题栏右侧「▶ 免费听」**（`HomeFreeListenButtonFeature`，hook ID `ad.ui.homeFreeListenButton`）
+   - `TingRecCardHeaderLayout#F()`（DexKit 锚点 `"免费听"`）与 `c0()`（`ViewVisibilityGuard` 条件守护）联合判断：当按钮文案为 `"免费听"` 时隐藏 `flPlayallViewGroup`（`View.GONE`），视图复用写入 `"查看歌单"` / `linkDesc` 时通过 `TextWatcher` 与动态谓词自动恢复可见。
+   - 实测命中：`hidden home card header '▶ 免费听' button`；界面确认推荐卡标题右侧仅保留 `"••"`，下方普通歌单卡跳转按钮不受影响。
+2. **迷你播放栏上方全套推广/VIP 引导条**（`MiniBarContactFeature`，hook ID `vip.ui.miniBarContact`）
+   - 拦截 `com.kugou.framework.musicfees.vip.contact.a`（DexKit 锚点 `"showContact must in main thread!"`，20.8.8 `#O`，20.6.4 `#K`）；扫描并按类缓存实例的声明字符串字段，识别 `VipPlayBarContactContainer` 与 `VipDiscoveryPlayPageBarContactContainer` 时直接返回 `false`。
+   - 实测多次命中（`hook hit[1..3]: vip.ui.miniBarContact`），迷你播放条紧贴音乐内容，上方「高品质音频 ¥9.9 升级听感」等推广条不再出现。
+3. **播放页进度条下方引导槽位**（`PlayerCtrlTextEntryFeature`，hook ID `vip.ui.playerCtrlTextEntry`）
+   - 拦截 `CtrlTextEntryHostView`（仅 20.8.8 存在）的 `(Any, Function0, Function0) -> void` 方法（`#a` 与 `#g`），跳过展示逻辑并强制置 `View.GONE`（覆盖「开启静噪强音，让蓝牙设备减少噪音干扰」及同类 VIP/音效入口）。
+   - 实测切歌与蓝牙连接状态均干净（无引导条，进度条、时间与播放控制键正常）。
+
+### 第二批：全部剩余 10 个 `ba.d` 广告位兜底与「我的」页崩溃排查
+
+一次性覆盖 `ba.d`（20.8.8 共 20 位）中此前未实现的全部 10 位：`play_banner` / `playpage_link`（`PlayerExtraSlotsFeature`）、`mobile_window` / `multi_page_pendant` / `multi_page_pendant_playbar_pet`（`PopupAndPendantAdFeature`）、`home_kingkong` / `home_op_list` / `mobile_bottom_tab`（`HomeExtraAdSlotsFeature`）、`task_center_entrance` / `mine_link`（`MineExtraAdSlotsFeature`）。
+
+- **真机捕获并修复的崩溃**：首版将 `MusicalNoteEntranceTextManager#f(TaskCenterEntranceADResult, String, boolean)` 统一直接返回 `null`；切到「我的」页时 `MusicalNoteEntranceTextManager#e(result, type)` 内部以 `withBackup=true` 调 `#f`，调用方 `musicalnote.entrance.a#l()` 默认其非空并直接调 `getMainHeading()`，触发 `NullPointerException` 并被 `FrameworkContentView#onMeasure()` 吞掉导致 `IllegalStateException: View with id -1: FrameworkContentView#onMeasure() did not set the measured dimension by calling setMeasuredDimension()`。
+- **修复**：改为传入 `chain.proceed(arrayOf(null, args[1], args[2]))`——当 `withBackup=false`（富文本/材质渲染）时宿主返回 `null` 清空广告，当 `withBackup=true`（标题/兜底查询）时由宿主自行构造并返回清洁的 `DeaultText` 默认对象（`id=0`、`mainHeading=null`、`url=null`），两版源码（20.8.8 `#f` / 20.6.4 `#e`）行为一致。
+- **修复后整轮实测（PID `26837`，零崩溃、`logcat -b crash -d` 为空）**：
+  - 首页：`cleared home_kingkong ad data before render`、`blocked home_op_list (e#b -> empty)`、`blocked mobile_bottom_tab config entry`、`hidden home card header '▶ 免费听' button`、`vip.ui.miniBarContact`。
+  - 「我的」页：`blocked task_center_entrance (MusicalNoteEntranceTextManager#f -> empty fallback)`、`blocked mine_link request (n9.a#g)`、`hidden mine free-listen card`、`hidden mine VIP badge / center card / coin center card`、`blocked mine banner data (j -> null)`，页面稳定展示「最近播放」与「歌单」。
+  - 播放页与评论/搜索：`blocked player slot play_banner (getPlay_banner -> null)`、`blocked player slot playpage_link (getPlaypage_link -> null)`、`hidden free-mode pendant view`、`blocked comment flow ad (CU -> no request)`、`blocked search home banner material (Ud)`。
+  - `ad.probe.slots=1` 本轮仅观测到已处理的 `home_userinfo_bar` 上报 1 次（当即被 `vip.ui.carrierOperation` 拦截隐藏），其余位零曝光。
+
+### 补充轮次：播放页勋章星环弹窗与打开时底栏上移动作（同日 Release R8 实测）
+
+- **问题现象**：1）播放页切歌或触发歌手勋章时，`音效 / 伴唱 / 视频` 与铃铛按钮上方会弹出 3D 星环 Lottie 旋转动画；2）打开播放页时底部虽然广告文案已清，但播放栏附近仍可见上移动作。
+- **定位与处理**：
+  - 勋章弹窗：定位到 `he0.a`（20.6.4 为 `ib0.a`），`P()` → `N()` 加载 `"https://androidbizstaticbssdl.kugou.com/ef1735d5783cc72c558ee7296f397dc2.json"` 覆盖在 `PlayerButtonMusicMedalView` 上方。通过 DexKit（`SCHEMA_VERSION = 5`，21 项扫描）以全 DEX 唯一字符串 `"isShow 未打开播放页，不显示"` 定位 `#K()`，注册 `vip.ui.playerMedalPopup` 使其返回 `false`，走宿主 `H()` 清理分支，原铃铛按钮不变。
+  - 底栏上移动作：Frida 实机追踪捕获打开播放页时 `PlayerFragment#d70` 仍会调用 `PlayerListenPanel#setPanelStatus(true, true, true, false, false, null)`，触发 400ms `"Radio"` `ObjectAnimator` 并派发 `qb0.a(48/49)` 上移底栏。在 `PlayerPromoFeature#installListenPromptBar` 新增 `vip.ui.listenPromptBar.panelStatus` 拦截 6 参 `setPanelStatus(...)`：当 `canVisible == true` 时强制维持 `View.GONE` 并直接返回。
+- **Release（R8）装机实测（PID `40588`，`1b862d7c`）**：
+  - `symbols: source=dexkit resolved=21/21 scanMs=1837`
+  - `install summary: hooks installed=73 skipped=0`（`reward.autoClaim=1`，无临时探针）
+  - 实机开屏、切换播放页/切歌与进入「我的」页零崩溃；日志命中 `suppressed PlayerListenPanel slide-up animation (setPanelStatus(true) -> GONE)` 与 `blocked player medal popup (he0.a#K -> false)`，界面截图确认星环弹窗不再出现、底栏打开无上移。
+- **补充：首页隐藏广告卡后的推荐流残余间隙消除（`ad.innerCard.itemDecor`，Release R8 PID `45263`）**：
+  - 实测隐藏后的 `TaskCenterCompeteAdViewHolder` 虽已被压成 0×0 + `View.GONE`，但首页 `RecyclerView` 的间距装饰 `t4#getItemOffsets`（20.6.4 为 `k4#getItemOffsets`）仍会为其追加 `52px`（15dp）底部偏移，导致相邻卡片间出现 `35px + 52px = 87px` 的明显黑边间隙。
+  - 通过 DexKit（`SCHEMA_VERSION = 6`，22 项扫描，`resolved=22/22`）以 `"TingRecMainMultiAdapter"` + 方法名 `getItemOffsets` 精准定位；对 `view.visibility == View.GONE` 直接 `outRect.setEmpty()` 跳过原偏移计算，并在折叠时视需要触发 `invalidateItemDecorations()`。
+  - Release（R8）真机冷启动 `install summary: hooks installed=74 skipped=0`，命中 `cleared home feed ItemDecoration gap for collapsed GONE card (t4)`，实机测量相邻卡片间隙由 `87px` 恢复为标准的 `35px`。
+- **补充：「我喜欢 / 最近播放」顶部轮播横幅及空白占位框消除（`FavBannerCarouselFeature`，Release R8 PID `59825`）**：
+  - 实机进入「我喜欢」页后，`KGRecyclerView$ExtraAreaHolder` 内存在 `ViewFlipper`（`1440x157`）在两张子视图间轮播：`FrameLayout` 包裹已被 `vip.ui.feeBanner` 置为 `GONE`（0×0）的 `FeeStrengthenBarView`（`VIP_SONG_COUNT`），导致轮播到这一页时出现 157px 空白框；轮播到另一页则是 `pe2.d` 生成的蓝宠唤醒广告条（「把收藏夹里的歌叫醒 / 听听收藏夹里…的歌   一键播放 >」）。
+  - 反编译确认 `pe2.d1`（`FavAudioBannerDelegate` `pe2.j` 与 `RecentAgentBanner` `pe2.r2` 共用）管理 `VIP` / `AIK` / `RADAR` / `AGENT` 四类 `FavBannerEntry`（`pe2.f1`），由 `pe2.d1#t(List)`（唯一字符串锚点 `"desiredEntries"`）注入 `ViewFlipper`，蓝宠请求开关在 `pe2.i2#a()`（唯一锚点 `"TMEAB0Myfavorite0agentban"`）。20.6.4 无 `pe2.d1` / `Agent`，对应回调为 `w92.f#a(FeeStrengthenBarView, boolean)`（已通过 `rust_ASC` 核对签名，未降级真机）。
+  - 新增 `FavBannerCarouselFeature`（DexKit `SCHEMA_VERSION = 7`，25 项扫描，`resolved=25/25 scanMs=1848`）：在 20.8.8 上给 `pe2.d1#t` 传入空列表并让 `pe2.i2#a()` 返回 `false`；在 20.6.4 上跳过 `w92.f#a`。
+  - Release（R8）真机冷启动 `install summary: hooks installed=76 skipped=0`（`reward.autoClaim=1`），零崩溃（`logcat -b crash -d` 为空）；日志命中 `disabled fav/recent agent carousel AB (i2#a -> false)` 与 `cleared fav/recent banner carousel (d1#t 1 -> 0)`，`uiautomator` 实测首曲目 `Luster piece` 行首坐标由 `y=1059` 上移 157px 至 `y=902`（整行 `[0,862][1440,1093]` 紧贴工具栏 `[0,722][1440,862]`），等待 4 秒截图复核无空白占位且无蓝宠唤醒横幅。
+
+## 首启扫描把开屏钉死：改为「只读缓存 + 后台扫描 + 自动重启」（2026-12-04）
+
+- 宿主：20.8.8（`20889`），Android 16 真机（`1b862d7c`）。本轮改动与宿主版本无关（不涉及符号锚点），未在 20.6.4 上降级实测。
+
+### 现场证据（改之前）
+
+- 用户报告：首次进入应用触发 DexKit 扫描后**一直卡在开屏**，不进入也不自动重启，需要手动重启。
+- 抓 `am start -W`：`Status: ok / LaunchState: COLD / Activity: com.kugou.android/.app.MediaActivity / TotalTime: 4385`，但随后连续 6 次采样 `topResumedActivity` **全部停在 `SplashActivity`**，`screencap` 画面就是「就是歌多」开屏（截图 `scan_t1..t6.png`），`mCurrentFocus=null`。
+- 模块日志（pid `31776`）：`21:09:17.993 dexkit loaded via System.loadLibrary` → 下一条 `install summary` 直到 **`21:18:09.273`** 才出现，中间 `21:09:20.281` 之后主线程没有任何日志；也就是说安装流程整整停在扫描返回后的第一批 hook 之前。
+- 线程态（pid `35832`，第二次复现，日志同样停在 `dexkit loaded`）：`/proc/<pid>/wchan` 与**全部 33 条线程**的 `wchan` 都是 `do_freezer_trap`，`state=S`。
+- **两条需要如实记录的干扰因素**：① 第二次复现前我执行过 `input swipe`，把宿主切到了后台，因此"被冻结"这一步是我自己触发的；② 我曾对 pid `31776` 跑 `debuggerd -j`（ptrace），那之后的 8 分钟停顿不能全部归因于原缺陷。
+- 但两者共同指向同一个结构性问题：**40 项扫描内联在 `onPackageReady`（主线程、开屏未画完）里**，`scanMs` 实测 `2062 / 2188 / 3806` 毫秒全部压在开屏上；一旦这期间宿主被判后台冻结，主线程上的 native 扫描跟着冻住，停顿时长变成无上界——解冻后又能自己跑完，正是"卡住但不用杀进程，重启就好"的观感。
+
+### 改后实测（Debug 包，删掉 `kugouhook.symbols.json` 与 `kugouhook.scan` 模拟首启）
+
+1. `21:40:04` 冷启动：`Status: ok / TotalTime: 4470`（开屏不再被扫描钉住）。
+2. pid `41588`：`symbols: source=pending resolved=0/40` → `install summary: hooks installed=39 skipped=0 deferred=31 (symbol scan pending)`。**`skipped=0`**：31 条依赖符号的规则记入 `deferred` 而不是 `lost`。
+3. `21:40:17.789 symbol scan finished: source=dexkit resolved=40/40 scanMs=3806; restarting host once` —— 扫描在 `kugouhook-symbol-scan` 守护线程跑完，主线程全程未被占用。
+4. `21:40:20.229` 新 pid `42134` 自动起来：`symbols: source=cache resolved=40/40` → `install summary: hooks installed=77 skipped=0`。**自动重启由 `getLaunchIntentForPackage` + `killProcess` 完成，日志无 `relaunch intent failed` / `self restart failed` / `cache not reusable` 任何一条回退警告。**
+5. 首轮与次轮已装 id 做集合差：次轮 77 条为首轮 20 条的**严格超集**（`comm -23` 为空），即 deferred 的 31 条 + 其余在重启后全部装上，无遗漏、无重复安装。
+
+### Release（R8）洁净冷启动（删除 `kugouhook.audit` 后）
+
+- `21:44` 装 Release 包 → `am force-stop` → 冷启动 `Status: ok / TotalTime: 4385 / WaitTime: 4389`。
+- pid `44909`：`symbols: source=cache resolved=40/40 scanMs=3806`、`install summary: hooks installed=77 skipped=0`，无 `defer hook`、无 `hit audit enabled`（临时标记已清）。
+- `logcat -b crash -d` 输出 **0 行**。
+- 界面与功能复核由用户在真机确认：全部功能正常。
+- 设备侧清理：删除 `kugouhook.audit`、`kugouhook.symbols.json.bak`、`kugouhook.flags.bak`、`kugouhook.flags.bak2`、`/data/local/tmp/probe_threads.sh`；`cache/` 仅剩 `kugouhook.flags`（`reward.autoClaim=1`）、`kugouhook.log`、`kugouhook.scan`（本轮新增的扫描冷却标记）、`kugouhook.symbols.json`。

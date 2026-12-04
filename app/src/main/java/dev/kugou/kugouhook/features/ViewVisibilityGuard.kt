@@ -3,7 +3,6 @@ package dev.kugou.kugouhook.features
 import android.view.View
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.runtime.ModuleLog
-import dev.kugou.kugouhook.targets.KugouTargets
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,6 +20,7 @@ class ViewVisibilityGuard {
     private val boundBadges = Collections.synchronizedMap(WeakHashMap<View, Unit>())
     private val operationSlots = Collections.synchronizedMap(WeakHashMap<View, Unit>())
     private val feeBanners = Collections.synchronizedMap(WeakHashMap<View, (View) -> Boolean>())
+    private val playAllGroups = Collections.synchronizedMap(WeakHashMap<View, (View) -> Boolean>())
 
     private val badgeIdsLock = Any()
     @Volatile
@@ -50,19 +50,11 @@ class ViewVisibilityGuard {
     @Volatile
     private var operationSlotId: Int = View.NO_ID
 
+    @Volatile
+    private var playAllGroupId: Int = View.NO_ID
+
     fun ensureInstalled(ctx: FeatureContext) {
         if (!installed.compareAndSet(false, true)) return
-        if (ctx.isAuditedVersion) {
-            registerBadgeIds(
-                KugouTargets.HomePromo.HOME_VIP_BADGE_ID,
-                KugouTargets.MinePromo.MINE_VIP_BADGE_ID,
-                KugouTargets.MinePromo.MINE_VIP_CONTAINER_ID,
-                KugouTargets.MinePromo.BOOK_VIP_CONTAINER_ID,
-                KugouTargets.MinePromo.MINE_VIP_CARD_ID,
-                KugouTargets.MinePromo.MINE_COIN_CARD_ID,
-                KugouTargets.PlayerPromo.QUEUE_VIP_BANNER_ID,
-            )
-        }
         val visibility = ctx.resolver.findExactVoid(View::class.java, "setVisibility", Integer.TYPE)
         ctx.hooks.onTeardown(HOOK_ID) { clear() }
         ctx.hooks.install(HOOK_ID, visibility, requireVoid = true) { chain ->
@@ -88,6 +80,11 @@ class ViewVisibilityGuard {
         val opId = operationSlotId
         if (opId != View.NO_ID && id == opId) {
             return operationSlots.containsKey(view)
+        }
+        val paId = playAllGroupId
+        if (paId != View.NO_ID && id == paId) {
+            val predicate = playAllGroups[view] ?: return false
+            return predicate(view)
         }
         return false
     }
@@ -120,12 +117,19 @@ class ViewVisibilityGuard {
         feeBanners[view] = shouldHide
     }
 
+    fun markPlayAllGroup(view: View, shouldHide: (View) -> Boolean) {
+        playAllGroupId = view.id
+        playAllGroups[view] = shouldHide
+    }
+
     fun clear() {
         feeBannerId = View.NO_ID
         operationSlotId = View.NO_ID
+        playAllGroupId = View.NO_ID
         boundBadges.clear()
         operationSlots.clear()
         feeBanners.clear()
+        playAllGroups.clear()
         synchronized(badgeIdsLock) { badgeIds = IntArray(0) }
     }
 

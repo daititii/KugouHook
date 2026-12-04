@@ -1,5 +1,6 @@
 package dev.kugou.kugouhook.features
 
+import android.graphics.Rect
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +31,7 @@ class FeedAdFeature : Feature {
         installAddFilter(ctx)
         installAddAllFilter(ctx)
         installInnerAdCardBlock(ctx)
+        installItemDecorationGapFix(ctx)
     }
 
     private fun installAddFilter(ctx: FeatureContext) {
@@ -93,9 +95,7 @@ class FeedAdFeature : Feature {
     }
 
     private fun installInnerAdCardBlock(ctx: FeatureContext) {
-        val binders = ctx.symbols.innerAdBinderClasses.ifEmpty {
-            if (ctx.isAuditedVersion) KugouTargets.FeedAd.INNER_AD_BINDERS else emptyList()
-        }
+        val binders = ctx.symbols.innerAdBinderClasses
         if (binders.isEmpty()) {
             ctx.hooks.reportLoss("ad.innerCard.block", "no inner ad binder resolved")
             return
@@ -155,11 +155,45 @@ class FeedAdFeature : Feature {
         if (installed == 0) ctx.hooks.reportLoss("ad.innerCard.block", "no ad binder hooked")
     }
 
+    private fun installItemDecorationGapFix(ctx: FeatureContext) {
+        val hookId = "ad.innerCard.itemDecor"
+        val getOffsets = ctx.symbols.homeFeedItemDecorMethod?.resolve(ctx.resolver)
+        if (getOffsets == null) {
+            ctx.hooks.reportLoss(hookId, "homeFeedItemDecorMethod not resolved (${ctx.symbols.summary()})")
+            return
+        }
+        val logged = AtomicBoolean()
+        ctx.hooks.install(hookId, getOffsets, requireVoid = true) { chain ->
+            val outRect = chain.args.getOrNull(0) as? Rect
+            val view = chain.args.getOrNull(1) as? View
+            if (outRect != null && view != null && view.visibility == View.GONE) {
+                outRect.setEmpty()
+                if (logged.compareAndSet(false, true)) {
+                    ctx.log.info("cleared home feed ItemDecoration gap for collapsed GONE card (${getOffsets.declaringClass.simpleName})")
+                }
+                return@install null
+            }
+            chain.proceed()
+        }
+    }
+
     private fun collapse(holder: Any?, seen: AtomicBoolean?, label: String?, ctx: FeatureContext) {
         runCatching {
             val itemView = holder?.javaClass?.getField("itemView")?.get(holder) as? View ?: return
+            val changed = itemView.visibility != View.GONE ||
+                itemView.layoutParams?.let { it.width != 0 || it.height != 0 } != false
             itemView.layoutParams = ViewGroup.LayoutParams(0, 0)
             itemView.visibility = View.GONE
+            if (changed) {
+                val parent = itemView.parent
+                if (parent != null) {
+                    itemView.post {
+                        runCatching {
+                            parent.javaClass.getMethod("invalidateItemDecorations").invoke(parent)
+                        }
+                    }
+                }
+            }
             if (seen != null && label != null && seen.compareAndSet(false, true)) {
                 ctx.log.info("collapsed inner ad card ($label)")
             }
