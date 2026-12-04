@@ -78,10 +78,11 @@ class KugouModule : XposedModule() {
 
         val versionCode = readVersionCode(param)
         val isAudited = versionCode == AUDITED_VERSION_CODE
+        val supportedLabel = KugouTargets.SUPPORTED_HOSTS[versionCode]
         when {
             isAudited -> log.info("host versionCode=$versionCode matches the audited build")
-            versionCode == KugouTargets.TARGET_VERSION_CODE ->
-                log.info("host versionCode=$versionCode matches supported profile (20.8.8)")
+            supportedLabel != null ->
+                log.info("host versionCode=$versionCode matches supported profile ($supportedLabel)")
             else -> log.warn(
                 "host versionCode=$versionCode != audited $AUDITED_VERSION_CODE; " +
                     "installing best-effort (per-hook degradation applies)"

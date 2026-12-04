@@ -1290,3 +1290,92 @@ Frida 树遍历脚本（`find_band.js` 第一版，对每个相交节点再递�
 判定为**调试脚本自身**（Frida 侧对整棵树反复 `Java.cast` / `Rect.$new`）导致的对象/内存压力，
 不是模块缺陷；随后改用"按 id 单点探测 + 只读少量属性"的轻量脚本，未再复现。
 记下来是因为：**调试手段本身也会把宿主搞崩，事后必须区分清楚，不能算成模块的问题。**
+
+## 免费听自动补时长在 20.9.2 上的复核（2026-12-04）
+
+宿主升到 **20.9.2 / versionCode 20929**（设备上升级时间 21:54，安装包
+`kugou-20929-base.apk` 182,972,802 字节）。零硬编码重构之后没有加任何版本映射，
+符号全部由 DexKit 按 URL 锚点重新定位，本轮只需确认「发奖协议还能不能跑通」。
+
+### 环境与启动
+
+```
+module: v0.1.7 (versionCode=8)
+host versionCode=20929 matches supported profile (20.9.2)
+flags: defaults=[...], file=[reward.autoClaim=1]
+symbols: source=cache resolved=40/40 scanMs=3926
+install summary: hooks installed=77 skipped=0
+cold start TotalTime: 3419 ms（冷启动到 MediaActivity）
+```
+
+`resolved=40/40`、`installed=77 skipped=0`：锚点在新版上全部命中，没有一条掉队。
+
+### 第一轮：提交路径（`reward.forceTask=ImportPlaylist` + `reward.forceClaim=1`）
+
+```
+22:47:16.344 auto claim: qualification left=87580s used=0/10 canShow=1 area=02
+                          steps=[1800, 1200, 1800, 1200, 1800, 1200, 1800, 1200, 1800, 1200]
+                          candidates=50 top=ImportPlaylist(1/86400s),pushtips(5/6000s),playPagePendant(5/6000s)
+22:47:16.346 auto claim: remaining 87580s < 900s -> trying 1 candidates (stepped=0) forced=ImportPlaylist
+22:47:16.348 auto claim: submit ImportPlaylist type=1 level=1 asked=86400s
+22:47:16.794 auto claim: granted=86400s detail=, 86400,86400,s_seconds == c_seconds
+22:47:16.812 auto claim: topped up via ImportPlaylist (total 1 this process)
+22:47:16.828 [WARN] auto claim: refresh qualification failed:
+                     IllegalArgumentException: Wrong number of arguments; expected 4, got 3   ← 缺陷
+22:47:30.001 auto claim: qualification left=173967s used=1/10                              ← 宿主自己请求，顺带纠正
+```
+
+余额核对：`87580 → 173967`（+86387，差额是两次日志之间真实流逝的秒数），`used 0 → 1/10`。
+
+**发奖协议本身没变**，16 参的布局也没变；出问题的是我们自己那次「领完刷新资格」。
+
+### 缺陷与修复
+
+20.9.2 把资格查询挪到 `xj5.i#s(JSONArray, String, boolean, boolean)`，
+3 参的 `l()` 只是委托 `s(ids, ext, withDefaults, true)`。URL 锚点在 `s` 里，
+所以反射拿到的是 4 参方法，`m.invoke(null, arr, "", false)` 直接炸。
+
+影响是**隐性**的：奖领到了，但缓存停在领取前的数值，界面上的剩余时长要等宿主
+下一次自己请求 qualification 才会更新。
+
+修法是按参数类型装配实参（`JSONArray` → id 数组，`String` → 空串，
+`boolean` 末位 true、其余 false），不再写死实参个数。细节见
+[REVERSE-NOTES.md](REVERSE-NOTES.md) 15.2。
+
+### 第二轮：修复后复测（同样的强制开关）
+
+```
+22:49:31.001 auto claim targets [V20929]: qualification=xj5.i#s submit=xj5.i#m(16)
+22:49:33.830 auto claim: granted=86400s detail=, 86400,86400,s_seconds == c_seconds
+22:49:33.831 auto claim: topped up via ImportPlaylist (total 1 this process)
+22:49:34.012 auto claim: qualification left=260243s used=2/10 ... candidates=50
+```
+
+领完 **185 ms** 后就由模块自己刷新成功，**没有任何宿主请求介入**
+（宿主的请求在 22:49:51 才到，且带的是 19 个 id 的详情页套）。
+余额 `173843 → 260243`（+86400），`used 1 → 2/10`。
+
+### 第三轮：正常态（去掉强制开关）
+
+```
+22:50:03.526 auto claim targets [V20929]: qualification=xj5.i#s submit=xj5.i#m(16)
+22:50:06.220 auto claim: qualification left=260211s used=2/10 canShow=1 area=02
+                          candidates=50 top=ImportPlaylist(1/86400s),pushtips(5/6000s),playPagePendant(5/6000s)
+```
+
+剩余 260211s 远高于 900s 阈值，**没有提交、没有自激**，符合预期。
+
+### 这一轮记下的两件事
+
+1. **`stepDuration` 换了**：20.8.8 那天是 `[2400, 1800×9]`，20.9.2 是
+   `[1800, 1200]` 重复五遍，`pushtips` 的 level=4 估算从 7200s 掉到 6000s。
+   排序仍然按实发量，`ImportPlaylist(86400)` 依旧第一，所以策略不用改。
+2. **`task_type` 在新版上没退化**：`pushtips` 领完后仍然是 `task_type=5`，
+   与 14.6 的结论一致。
+
+### 未验
+
+- 20.6.4 / 20.8.8 回归未跑（设备已升级，手上只有 20.9.2）。
+- 「剩余掉到 900s 以下时自然触发」仍未验证：当日 10 次里已用 2 次，
+  剩余额度 260243s ≈ 72 小时，短期内掉不下来。
+- `ad.probe.slots` 用的登记表类名 `ba.d` 未在 20.9.2 上复核（只影响探针，不影响拦截）。

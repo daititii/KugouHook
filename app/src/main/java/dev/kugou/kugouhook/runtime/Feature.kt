@@ -8,10 +8,11 @@ enum class FeatureCategory {
     PROBE
 }
 
-/** 宿主版本档位：`V20649` 是审计基线，`V20889` 是 20.8.8 兼容档。 */
+/** 宿主版本档位：`V20649` 是审计基线，其余是已实机验证的兼容档。 */
 enum class HostProfile {
     V20649,
     V20889,
+    V20929,
     UNKNOWN
 }
 
@@ -27,7 +28,8 @@ data class FeatureContext(
     val profile: HostProfile
         get() = when (hostVersionCode) {
             KugouTargets.AUDITED_VERSION_CODE -> HostProfile.V20649
-            KugouTargets.TARGET_VERSION_CODE -> HostProfile.V20889
+            KugouTargets.VERSION_20889 -> HostProfile.V20889
+            KugouTargets.VERSION_20929 -> HostProfile.V20929
             else -> HostProfile.UNKNOWN
         }
 

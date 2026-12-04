@@ -12,7 +12,24 @@ object KugouTargets {
 
     /** 已完成适配与实测验证的目标基准版本（酷狗 20.6.4 / 20.8.8）。 */
     const val AUDITED_VERSION_CODE = 20649L
-    const val TARGET_VERSION_CODE = 20889L
+
+    /** 20.8.8：发奖协议从 `we5.i#k(15 参)` 变成 `pk5.i#m(16 参)`，20.9.2 起再次改名。 */
+    const val VERSION_20889 = 20889L
+
+    /** 20.9.2：发奖协议挪到 `xj5.i`，资格查询从 3 参变 4 参。 */
+    const val VERSION_20929 = 20929L
+
+    /**
+     * 已实机验证过的宿主版本 → 展示名。
+     *
+     * 只决定日志里打哪一行，以及 [dev.kugou.kugouhook.runtime.HostProfile] 的档位标签。
+     * **不参与任何 hook 选择**：符号一律由 DexKit 按语义锚点定位，
+     * 这张表漏了新版本最多是日志显示 `unknown`，功能照常。
+     */
+    val SUPPORTED_HOSTS: Map<Long, String> = mapOf(
+        VERSION_20889 to "20.8.8",
+        VERSION_20929 to "20.9.2"
+    )
 
     object FeedAd {
         const val COW_LIST = "java.util.concurrent.CopyOnWriteArrayList"

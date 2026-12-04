@@ -69,7 +69,13 @@ class AutoClaimFeature : Feature {
     @Volatile
     private var cacheAreaId: String = ""
 
-    /** 服务端下发的阶梯表，实测为 `[2400, 1800×9]`；用于估算阶梯任务能发多少。 */
+    /**
+     * 服务端下发的阶梯表，用于估算阶梯任务能发多少。
+     *
+     * 实测随服务端配置变：20.8.8 那天是 `[2400, 1800×9]`，
+     * 20.9.2（2026-12-04）是 `[1800, 1200]` 重复五遍。**不要照抄某一版的值**，
+     * 每轮都用 qualification 下发的这一份。
+     */
     @Volatile
     private var cacheSteps: List<Int> = emptyList()
 
@@ -453,10 +459,50 @@ class AutoClaimFeature : Feature {
         runCatching {
             val arr = org.json.JSONArray()
             ids.forEach { arr.put(it) }
-            m.invoke(null, arr, "", false)
+            m.invoke(null, *buildQualificationArgs(m, arr))
         }.onFailure {
             ctx.log.warn("auto claim: refresh qualification failed: ${it.javaClass.simpleName}: ${it.message}")
         }
+    }
+
+    /**
+     * 按**参数个数**构造资格查询的实参。
+     *
+     * DexKit 用 `task_video/qualification` 这个 URL 串定位，命中的是真正发请求的那个方法，
+     * 而它每个版本都可能包一层：
+     *
+     * | 宿主 | 方法 | 参数 |
+     * |---|---|---|
+     * | 20.6.4 | `we5.i#l` | `(JSONArray, String, boolean)` |
+     * | 20.8.8 | `pk5.i#l` | `(JSONArray, String, boolean)` |
+     * | 20.9.2 | `xj5.i#s` | `(JSONArray, String, boolean, boolean)` |
+     *
+     * 20.9.2 上 3 参的 `l()` 只是委托 `s(ids, ext, withDefaults, true)`，所以锚点扫到的是 `s`。
+     * 按 3 个实参去 invoke 会直接抛
+     * `IllegalArgumentException: Wrong number of arguments; expected 4, got 3`
+     * ——2026-12-04 实测，领完奖后刷新资格就是这么失败的（缓存停在领取前，
+     * 只能等宿主自己下一次请求来纠正）。
+     *
+     * 不去猜哪一个才是"真正对外的方法"：照宿主自己的装配方式补参数。
+     * - 下标 0 = 任务 id 数组；
+     * - 下标 1 = 扩展请求体，空串；
+     * - 其余 boolean：**末位 true**（完整模式，等价于 `l()`——它会让宿主顺带回写
+     *   `area_id` 静态缓存与 auto-open 配置），中间位 false（不追加宿主默认的那批 id，
+     *   避免把一堆我们没见过的 taskId 塞进请求）。
+     */
+    private fun buildQualificationArgs(m: Method, ids: org.json.JSONArray): Array<Any?> {
+        val args = arrayOfNulls<Any?>(m.parameterTypes.size)
+        for (i in args.indices) {
+            args[i] = when (m.parameterTypes[i]) {
+                org.json.JSONArray::class.java -> ids
+                String::class.java -> ""
+                Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                java.lang.Boolean.TYPE -> i == args.size - 1
+                else -> null
+            }
+        }
+        return args
     }
 
     /**
@@ -666,11 +712,12 @@ class AutoClaimFeature : Feature {
         /**
          * 阶梯任务的 `gradientRewardLevel`：本次覆盖几步阶梯。
          *
-         * `qk5.r#b(level)` 从 `currentRewardCount` 起连续累加 level 步：
-         * - 今天第 1 次领 → 起点是第 1 步，4 步 = 2400+1800+1800+1800 = 7800s
-         * - 后面再领 → 起点靠后，4 步约 1800x4 = 7200s
+         * `qk5.r#b(level)`（20.9.2 是 `yj5.t#b(level)`）从 `usedTimes` 起连续累加 level 步。
+         * 具体多少秒完全取决于服务端下发的阶梯表，例如：
+         * - `[2400, 1800×9]` 时 4 步约 7200s（20.8.8 实测）；
+         * - `[1800, 1200]×5` 时 4 步 = 6000s（20.9.2 实测）。
          *
-         * 服务端仍可能按 `max_seconds` 再截，实测为准。
+         * 所以这里的估算只是**用来排序候选**，真实值以服务端回包里的 `seconds` 为准。
          */
         const val STEPPED_LEVEL = 4
 

@@ -820,3 +820,80 @@ stepped_duration cal res 7200, times: 3, ams_count: 4, stepped_duration: 1800|18
 - 阶梯任务 → 从 `usedTimes` 起累加 `STEPPED_LEVEL` 步 `stepDuration`
 
 实测排序结果：`ImportPlaylist(1/86400s) > pushtips(5/7200s) > ...`。
+
+## 十五、20.9.2（versionCode 20929）发奖协议（2026-12-04）
+
+### 15.1 类与方法再次改名，但锚点没动
+
+| 角色 | 20.6.4 | 20.8.8 | 20.9.2 |
+|---|---|---|---|
+| 资格查询 | `we5.i#l(3 参)` | `pk5.i#l(3 参)` | **`xj5.i#s(4 参)`** |
+| 发奖提交 | `we5.i#k(15 参)` | `pk5.i#m(16 参)` | `xj5.i#m(16 参)` |
+
+两条 URL 锚点（`task_video/qualification`、`task_video/reward`）在三版上都只命中一次，
+**零硬编码重构后完全靠锚点定位，这次一行映射表都没加**。
+
+### 15.2 资格查询从 3 参变 4 参，且对外方法换人了
+
+```java
+// 20.9.2
+private static RewardQualificationEntity s(JSONArray ids, String extBody,
+                                           boolean withDefaults, boolean full)
+public  static RewardQualificationEntity l(JSONArray ids, String extBody, boolean withDefaults) {
+    return s(ids, extBody, withDefaults, true);   // 只是委托
+}
+public  static RewardQualificationEntity o(String taskId) {
+    return s(new JSONArray().put(taskId), null, false, false);
+}
+```
+
+URL 串在 `s` 里，所以 DexKit 扫到的是**私有的 4 参 `s`**，不是对外的 3 参 `l`。
+按 3 个实参去反射 invoke 直接抛：
+
+```
+IllegalArgumentException: Wrong number of arguments; expected 4, got 3
+```
+
+现象是隐性的：领奖本身成功（走的是 submit），但领完那次「刷新资格」失败，
+缓存停在领取前的 `authLeftSeconds`，只能等宿主自己下一次请求来纠正。
+真机上表现为「补完了，额度显示还是旧的」。
+
+两个 boolean 的语义（从 `s` 的实现读出）：
+
+- `withDefaults`（下标 2）→ 传给 `e(ids, withDefaults)`，为 true 时往请求体塞
+  `HomepageBannerclick` / `PlaypageClick` / `Freehomepage` / … 共 15 个宿主默认 taskId；
+- `full`（下标 3）→ 为 true 时才回写 `xj5.i.a`（area_id 静态缓存）、
+  `RewardAdFreeListenRecordManager.o2(userConfig)` 和 auto-open 配置。
+
+我们刷新时取 `withDefaults=false`（不塞不认识的 id）、`full=true`（等价于宿主 `l()`，
+顺带把 `area_id` 缓存刷新）。现在的实现按参数类型自动装配，不再写死 3 个实参。
+
+### 15.3 阶梯表换了一份
+
+| 日期 | 宿主 | `stepDuration` | level=4 的估算 |
+|---|---|---|---|
+| 2026-12-02 | 20.8.8 | `[2400, 1800×9]` | 7200s（实测发 7200） |
+| 2026-12-04 | 20.9.2 | `[1800, 1200, 1800, 1200, …]` | 6000s |
+
+表是**服务端下发**的，跟宿主版本没有必然关系，任何一版都不能照抄。
+`task_type == 5` 分支在 20.9.2 里是 `yj5.t#b(level)`，`stepped_info` 是 `xj5.i#j(level)`。
+
+### 15.4 `auth_sign` 的盐仍然只在「空 extJson」分支出现
+
+`xj5.i#m` 里 `if (TextUtils.isEmpty(extJson))` 才走 `seconds` 计算与
+`auth_sign = MD5(kugouid + seconds + <宿主内置盐值>)`。
+我们一直传非空 extJson（自带 `seconds`），绕开这条分支，因此不受盐值变更影响。
+照规矩不把盐值写进仓库与文档。
+
+### 15.5 实测（2026-12-04，同一账号连续三次冷启动）
+
+```
+host versionCode=20929 matches supported profile (20.9.2)
+auto claim targets [V20929]: qualification=xj5.i#s submit=xj5.i#m(16)
+auto claim: qualification left=87580s used=0/10 canShow=1 area=02 steps=[1800, 1200, ...]
+auto claim: submit ImportPlaylist type=1 level=1 asked=86400s
+auto claim: granted=86400s detail=, 86400,86400,s_seconds == c_seconds
+auto claim: qualification left=173967s used=1/10        ← 刷新成功（修复前这里是 IllegalArgumentException）
+```
+
+`ImportPlaylist` 在 20.9.2 上仍是候选第一名（`1/86400s`），请求多少发多少，未被截断。
