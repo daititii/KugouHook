@@ -3,6 +3,7 @@ package dev.kugou.kugouhook.features
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
 import android.widget.TextView
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
@@ -36,6 +37,7 @@ class PlayerPromoFeature(
     private val seenPlayerMedal = AtomicBoolean()
     private val seenPendant = AtomicBoolean()
     private val seenMenuPrompt = AtomicBoolean()
+    private val seenLimitTimeBanner = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
         guard.ensureInstalled(ctx)
@@ -122,12 +124,20 @@ class PlayerPromoFeature(
             ctx.hooks.reportLoss(hookId, "TextView#setText not found")
             return
         }
+        // 同一批会员文案还会写进歌单/播放页顶部的 `FeeStrengthenBarView`。条里那两段
+        // 跑马灯（「剩余版权收听时间…」「赚金币时间」）的父容器一旦被这里钉成 GONE，
+        // 整条只剩一个 30dp 空壳；而它是 `ListView` 表头，表头一旦按 30dp 测量过就
+        // **不会再收缩**（实测 `forceLayout` / `invalidateViews` / LP 归零均无效），
+        // 于是歌单页「N 首歌曲」和第一首之间永远留一条空带。
+        // 该条由 `vip.ui.feeBanner` 整条处理，这里必须放过。
+        val barType = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_STRENGTHEN_BAR_VIEW)
         ctx.hooks.install(hookId, setText, requireVoid = true) { chain ->
             val result = chain.proceed()
             val text = chain.args.getOrNull(0) as? CharSequence
             if (text != null && isListenPromptText(text)) {
                 runCatching {
                     val tv = chain.thisObject as? View ?: return@runCatching
+                    if (barType != null && insideFeeStrengthenBar(tv, barType)) return@runCatching
                     val parent = tv.parent as? View
                     if (parent != null) {
                         guard.registerBadgeId(parent.id)
@@ -137,6 +147,18 @@ class PlayerPromoFeature(
             }
             result
         }
+    }
+
+    /** 该 `TextView` 是否属于付费强化条内部（只向上看几层，命中即止）。 */
+    private fun insideFeeStrengthenBar(view: View, barType: Class<*>): Boolean {
+        var cur: Any? = view
+        var guard = 0
+        while (cur is View && guard < 5) {
+            if (barType.isInstance(cur)) return true
+            cur = cur.parent
+            guard++
+        }
+        return false
     }
 
     private fun isListenPromptText(text: CharSequence): Boolean {
@@ -319,16 +341,46 @@ class PlayerPromoFeature(
                 val readText: (View) -> String = { _ ->
                     (copyField.get(self) as? TextView)?.text?.toString().orEmpty()
                 }
-                guard.markFeeBanner(view) { feeBannerKind(readText(it)) != null }
+                // 守卫按「此刻是否仍该藏」动态判断：文案改成非促销内容时自动放行。
+                // 歌单页这条被 `installMenuListenPrompt` 钉死过一次（父容器进了
+                // `boundBadges`，内容永远 GONE），不能再用静态布尔值做判据。
+                guard.markFeeBanner(view) { v -> feeBannerKind(readText(v)) != null }
                 val kind = feeBannerKind(readText(view))
                 if (kind != null) {
-                    view.visibility = View.GONE
-                    val seen = if (kind == FeeBannerKind.CARRIER) seenCarrierBanner else seenVipSongCount
-                    if (seen.compareAndSet(false, true)) ctx.log.info("suppressed fee banner: ${kind.name}")
+                    collapseBarSlot(view)
+                    val seen = when (kind) {
+                        FeeBannerKind.CARRIER -> seenCarrierBanner
+                        FeeBannerKind.VIP_SONG_COUNT -> seenVipSongCount
+                        FeeBannerKind.LIMIT_TIME -> seenLimitTimeBanner
+                    }
+                    if (seen.compareAndSet(false, true)) {
+                        ctx.log.info("suppressed fee banner: ${kind.name}")
+                    }
                 }
             }
             result
         }
+    }
+
+    /**
+     * 把付费强化条连同它占的高度一起收掉。
+     *
+     * 歌单页这条是 `ui.a#W0` 加进 `ListView` 的**表头**，条自身 LP 被写死 30dp；
+     * 而 `AbsListView` 的表头一旦按 30dp 测量过就**不会再收缩**（实测 `forceLayout`、
+     * `invalidateViews`、把 LP 改成 0 都无效），只置 `GONE` 会留下 105px 空带，
+     * 看起来就是「N 首歌曲」和第一首之间多一块。因此必须连 LP 高度一起归零，
+     * 让表头从一开始就测量成 0。
+     */
+    private fun collapseBarSlot(bar: View) {
+        val parent = bar.parent as? View
+        if (parent != null && parent.layoutParams is AbsListView.LayoutParams) {
+            val lp = bar.layoutParams
+            if (lp != null && lp.height != 0) {
+                lp.height = 0
+                bar.layoutParams = lp
+            }
+        }
+        if (bar.visibility != View.GONE) bar.visibility = View.GONE
     }
 
     private fun installSpecialHeaderAd(ctx: FeatureContext) {
@@ -424,12 +476,14 @@ class PlayerPromoFeature(
         }
     }
 
-    private enum class FeeBannerKind { CARRIER, VIP_SONG_COUNT }
+    private enum class FeeBannerKind { CARRIER, VIP_SONG_COUNT, LIMIT_TIME }
 
     private fun feeBannerKind(text: String): FeeBannerKind? {
         return when {
             isCarrierPromo(text) -> FeeBannerKind.CARRIER
             VIP_SONG_COUNT.containsMatchIn(text) -> FeeBannerKind.VIP_SONG_COUNT
+            // 「剩余版权收听时间1478:36」「赚金币时间」：歌单/播放页顶部同一条付费强化条的另两种形态。
+            LIMIT_TIME_MARKERS.any { it in text } -> FeeBannerKind.LIMIT_TIME
             else -> null
         }
     }
@@ -449,5 +503,13 @@ class PlayerPromoFeature(
             "含\\s*\\d+\\s*首\\s*(?:VIP|会员)歌曲[，,]\\s*(?:开通?会员享(?:全曲|完整版)|看广告可免费听)",
             RegexOption.IGNORE_CASE
         )
+
+        /**
+         * 付费强化条几种形态的文案锚点，均取自 20.9.2 真机 `FeeStrengthenBarView`：
+         * - 「免费听歌权益剩余时长1466:47 … 赚更多时间 >」（歌单页表头，默认形态）
+         * - 「剩余版权收听时间1478:36」
+         * - 「赚金币时间」
+         */
+        val LIMIT_TIME_MARKERS = listOf("免费听歌权益", "版权收听时间", "赚金币时间")
     }
 }

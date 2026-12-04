@@ -237,6 +237,33 @@ native 扫描跟着冻住，直到进程解冻才继续（那次 `install summar
 队列横幅同理：`dyt0` 是队列内容容器，隐藏它会连歌曲列表一起消失；
 真正要隐藏的是专用的 `e0`，通过 `QueueListSlidingLayout#I0(boolean)` 定位。
 
+#### 付费强化条：别只藏内容，也别让全局 `setText` 钩子碰它
+
+`FeeStrengthenBarView`（`vip.ui.feeBanner`）在歌单页是 `special.superior.ui.a#W0()`
+加进 `ListView` 的**表头**：
+
+```java
+LinearLayout f0 = new LinearLayout(ctx);          // 表头容器
+list.addHeaderView(f0, null, false);
+FeeStrengthenBarView g0 = inflate(R.layout.fee_bar);
+f0.addView(g0, new LinearLayout.LayoutParams(-1, SystemUtils.j0(ctx, 30f)));  // 30dp 写死
+```
+
+宿主自己的隐藏走 `v1.o0([bar])`，只置 `GONE`。这里有两处必须同时处理，否则界面会留下空带：
+
+1. **全局 `setText` 钩子会误伤条内部容器。** `vip.ui.menuListenPrompt` 挂在
+   `TextView#setText` 上，按「免费听歌权益 / 剩余免费听歌时长 / 赚更多时间」认人；
+   而歌单这条的跑马灯文案正是「免费听歌权益剩余时长1466:47 … 赚更多时间 >」，
+   于是命中的是**条内部的两个内容容器**（`imx0` / `d3v`），被 `registerBadgeId` +
+   `hideBadge` 永久钉成 `GONE`，整条只剩 30dp 空壳。现在该钩子命中后先向上看 5 层，
+   落在 `FeeStrengthenBarView` 里就直接放过——这个条由 `vip.ui.feeBanner` 整条处理。
+2. **`AbsListView` 的表头测量过一次就不再收缩。** 真机实测：把条置 `GONE`、把表头
+   `LayoutParams.height` 改成 0，再 `forceLayout()` / `invalidateViews()` /
+   `requestLayout()`，`holderMeasured` 仍然是 105px，空带原样留着。
+   所以收起动作必须发生在**第一次测量之前**，并且要连 LP 高度一起归零；
+   `collapseBarSlot()` 只在父容器 LP 是 `AbsListView.LayoutParams`（即表头/列表项）时
+   改高度，避免影响播放页侧栏等非表头场景。
+
 ### AutoClaimFeature
 
 这一组和上面所有组都不同：**它不隐藏任何东西，它替用户去领时长。**

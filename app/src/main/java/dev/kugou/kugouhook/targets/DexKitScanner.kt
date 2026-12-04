@@ -184,9 +184,13 @@ internal object DexKitScanner {
     }
 
     private inline fun <T> query(name: String, log: ModuleLog, block: () -> T?): T? {
-        return runCatching(block).onFailure {
+        val result = runCatching(block).onFailure {
             log.warn("dexkit query '$name' failed: ${it.javaClass.simpleName}: ${it.message}")
         }.getOrNull()
+        // 未命中必须留痕：只记异常时，宿主升级后 `resolved=37/40` 不会告诉你少了哪三项，
+        // 只能靠比对缓存 JSON 反推。这里把名字直接打出来，退化点一眼可见。
+        if (result == null) log.warn("dexkit query '$name' unresolved")
+        return result
     }
 
     private fun scanSplashDispatcher(bridge: DexKitBridge): String? {
@@ -498,13 +502,24 @@ internal object DexKitScanner {
         return trialData.toRef() to trialField
     }
 
+    /**
+     * 迷你播放栏上方提示条的根容器字段。
+     *
+     * 判据是「`show type:` 方法实际读取的那个 View 系字段」，**不能写死 `android.view.View`**：
+     * 实测三版同一字段（都叫 `c`，但字段名不参与判据）的类型漂移过 ——
+     * 20.6.4 / 20.8.8 是 `android.view.View`，20.9.2 变成 `android.view.ViewGroup`。
+     * 旧规则按类型精确等于 `View` 过滤，在 20.9.2 上过滤后为空，于是 `rootField=null`
+     * 并级联让 bind 也解析失败，一次丢三条 hook。
+     *
+     * 放宽到 `View` 或 `ViewGroup` 后仍然唯一：show 方法里只有这一个 View 系字段被读。
+     */
     private fun scanListenPromptRootField(showData: MethodData?): FieldData? =
         showData?.usingFields.orEmpty()
             .map { it.field }
             .filter {
                 it.declaredClassName == KugouTargets.PlayerPromo.LISTEN_PROMPT_DELEGATE &&
                     !Modifier.isStatic(it.modifiers) &&
-                    it.typeName == "android.view.View"
+                    it.typeName in LISTEN_PROMPT_ROOT_TYPES
             }
             .distinctBy { it.descriptor }
             .singleOrNull()
@@ -546,12 +561,40 @@ internal object DexKitScanner {
                 .matcher(MethodMatcher.create().usingStrings(SINGER_PAGE_BANNER_ANCHOR))
         ).map { it.declaredClassName }.distinct().singleOrNull()
 
-    private fun scanHomeFeedItemDecor(bridge: DexKitBridge): MethodRef? =
-        bridge.findMethod(
+    /**
+     * 首页推荐流的间距装饰（20.6.4 `k4` / 20.8.8 `t4` / 20.9.2 `q5`）。
+     *
+     * 两条判据按顺序尝试，都要求唯一命中：
+     *
+     * 1. **结构判据（优先）**：`com.kugou.android.app.newtingtab` 包内**同时声明**
+     *    `getItemOffsets` 与 `onDrawOver` 的类。20.8.8 起该装饰多了吸顶阴影绘制，
+     *    实测 20.8.8 / 20.9.2 各只命中一个类（`t4` / `q5`）。
+     * 2. **字符串判据（回退）**：`"TingRecMainMultiAdapter"` + 方法名 `getItemOffsets`。
+     *    20.6.4 的 `k4` 没有 `onDrawOver`，结构判据在审计基线上必然落空，必须靠这条兜底。
+     *
+     * 之所以不再把字符串判据当首选：20.9.2 起适配器类被整体重命名，该串只剩在日志与
+     * 一处 cast 里，`getClassData` 取不到类，规则会静默失配（实测 20.9.2 上
+     * `resolved=37/40` 的其中一项就是它）。
+     */
+    private fun scanHomeFeedItemDecor(bridge: DexKitBridge): MethodRef? {
+        val structural = bridge.findClass(
+            FindClass.create().searchPackages(HOME_FEED_PACKAGE)
+        ).filter { cls ->
+            val names = cls.methods.map { it.methodName }.toSet()
+            "getItemOffsets" in names && "onDrawOver" in names
+        }.singleOrNull()
+            ?.methods
+            ?.filter { it.methodName == "getItemOffsets" }
+            ?.singleOrNull()
+            ?.toRef()
+        if (structural != null) return structural
+
+        return bridge.findMethod(
             FindMethod.create().matcher(
                 MethodMatcher.create().usingStrings(HOME_FEED_DECOR_ANCHOR)
             )
         ).filter { it.methodName == "getItemOffsets" }.singleOrNull()?.toRef()
+    }
 
     private fun scanFavBannerSetup(bridge: DexKitBridge): MethodRef? {
         val owner = bridge.findMethod(
@@ -590,6 +633,10 @@ internal object DexKitScanner {
     private const val MINE_LINK_LOAD_ANCHOR = "load start force:"
     private const val PLAYER_MEDAL_SHOW_ANCHOR = "isShow 未打开播放页，不显示"
     private const val HOME_FEED_DECOR_ANCHOR = "TingRecMainMultiAdapter"
+    private const val HOME_FEED_PACKAGE = "com.kugou.android.app.newtingtab"
+
+    /** 提示条根容器的合法类型：20.9.2 起由 `View` 变为 `ViewGroup`，两者都要认。 */
+    private val LISTEN_PROMPT_ROOT_TYPES = setOf("android.view.View", "android.view.ViewGroup")
     private const val FAV_BANNER_CAROUSEL_ANCHOR = "desiredEntries"
     private const val FAV_AGENT_AB_ANCHOR = "TMEAB0Myfavorite0agentban"
     private const val FAV_RADAR_BANNER_ANCHOR = "进入红心雷达探索更多心动歌曲"

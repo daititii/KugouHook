@@ -1189,3 +1189,104 @@ hid playlist AI-submit promo row (FragmentViewPlaylistLocal#c -> 0x7f0a6cd0)
 - `logcat -b crash -d` 输出 **0 行**。
 - 界面与功能复核由用户在真机确认：全部功能正常。
 - 设备侧清理：删除 `kugouhook.audit`、`kugouhook.symbols.json.bak`、`kugouhook.flags.bak`、`kugouhook.flags.bak2`、`/data/local/tmp/probe_threads.sh`；`cache/` 仅剩 `kugouhook.flags`（`reward.autoClaim=1`）、`kugouhook.log`、`kugouhook.scan`（本轮新增的扫描冷却标记）、`kugouhook.symbols.json`。
+
+## 20.9.2 适配与歌单页「N 首歌曲」下的空带（2026-12-04）
+
+宿主升到 20.9.2（`versionCode=20929`）。这一轮做了两件事：把符号解析从 `37/40` 修回
+`40/40`，以及清掉歌单详情页那条由我们自己留下的 30dp 空带。
+
+### 20.9.2 的三个失配符号
+
+首轮 `resolved=37/40`、`skipped=2`，缺 `homeFeedItemDecorMethod`、
+`listenPromptRootField`、`listenPromptBindMethod`。逐条用 `rust_ASC` 核对后：
+
+| 符号 | 20.6.4 | 20.9.2 | 原因 |
+|---|---|---|---|
+| `homeFeedItemDecorMethod` | `k4`（只有 `getItemOffsets`） | `q5` | `TingRecMainMultiAdapter` 在 20.9.2 已不是类，只剩日志字符串与强转，字符串锚点失效 |
+| `listenPromptRootField` | `View` | `ViewGroup` | 字段类型从 `View` 变 `ViewGroup`，精确类型过滤把候选集清空了 |
+| `listenPromptBindMethod` | — | `y0` | bind 方法由 20.8.8 的 `w0` 改名（show 由 `Q1` 改 `U1`，两者都有 `"show type:"`） |
+
+改法是：`homeFeedItemDecorMethod` 改走**结构规则**（`searchPackages("com.kugou.android.app.newtingtab")`
++ 同时声明 `getItemOffsets` 与 `onDrawOver` 的类），并保留 `TingRecMainMultiAdapter`
+字符串锚点作为兜底；`listenPromptRootField` 放宽到 `{View, ViewGroup}`。
+
+**兜底必须留的证据**：结构规则在 20.6.4 上会失败——`listmethod` 确认 20.6.4 的 `k4`
+**只有 `getItemOffsets`、没有 `onDrawOver`**，三条规则里只有字符串锚点能命中它。
+所以改成"结构优先、字符串兜底"，而不是把旧锚点删掉。
+
+修后实测（Debug，冷启动）：
+
+```
+symbols: source=cache resolved=40/40 scanMs=3926
+install summary: hooks installed=77 skipped=0
+hooks land: q5#getItemOffsets / ListenPromptBarDelegate#y0(bind) / #U1(show) / PlayerListenPanel#setPanelStatus
+logcat -b crash -d → 0 行
+```
+
+### 歌单页「118 首歌曲」与第一首之间的空带
+
+现象：歌单详情页 `N 首歌曲` 标题行和第一首歌之间，固定空出 185px；条里没有任何控件。
+
+定位（Frida 现场 + `rust_ASC` 对读）：
+
+1. `dump_subtree` 逐层向上：标题 `hr01` → `dze` → `e2i` → `ge41` → `ge50` → `qkw`（`[0,1423,1440,1598]`），
+   再往下是 `CoverSwipeGestureView#egu` → `TabListView#list`。
+2. 列表的第 0 个 child 是一个 `LinearLayout`（`[0,1598,1440,1703]`，105px），里面只有一个
+   `FeeStrengthenBarView#tzv`，而它的两个内容容器 `imx0` / `d3v` 全是 `GONE`。
+3. `listinfo` 读出：`listPaddingTop=175`、`holderHeight=holderMeasured=105`、`headerCount=1`，
+   即这 105px 就是 ListView 表头；`AbsListView$LayoutParams` 说明它是 `addHeaderView` 加的。
+4. `rust_ASC getclass special.superior.ui.a` 看到 `W0()`：`addHeaderView(f0)` 后
+   `f0.addView(g0, LP(-1, 30dp))` —— 30dp 在 560dpi 上正好 105px，高度是写死的。
+5. `bar_content.js` 把 `imx0` / `d3v` 强设为 `VISIBLE`，**读回来仍是 8**，说明有钩子在拦。
+   命中点就是本模块的 `vip.ui.menuListenPrompt`：全局 `TextView#setText` 按
+   「免费听歌权益 / 剩余免费听歌时长 / 赚更多时间」认人，而这条的跑马灯文案是
+   「免费听歌权益剩余时长1466:47 … 赚更多时间 >」，于是它把**条里的内容容器**登记成
+   badge 并永久 `GONE`，整条只剩空壳。
+
+修法两条（见 `docs/ARCHITECTURE.md` 同名小节）：
+
+- `installMenuListenPrompt` 命中后向上看 5 层，落在 `FeeStrengthenBarView` 里就放过；
+- `vip.ui.feeBanner` 的 `collapseBarSlot()` 在表头槽位上把条置 `GONE` 的同时把 LP 高度归零，
+  并且必须在表头第一次测量之前生效。
+
+**为什么"只置 GONE"不够**（同一次会话里逐项试过，都无效）：
+
+| 尝试 | `holderMeasured` |
+|---|---|
+| 条置 `GONE` + `list.requestLayout()` | 105 |
+| 表头 LP `height=0` + `requestLayout()` | 105 |
+| 再加 `holder.forceLayout()` + `list.forceLayout()` + `invalidateViews()` | 105 |
+| 滚动离开表头再滚回（强制复用/重测） | 105 |
+
+### 改后实测（20.9.2 / 20929）
+
+Debug：
+
+```
+install summary: hooks installed=77 skipped=0
+suppressed fee banner: LIMIT_TIME
+hidden player menu listen prompt row      ← 播放页「更多」菜单那条仍然正常拦
+```
+
+界面像素（1440×3200，`screencap` + PIL 逐行统计）：
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| 标题行文字 | 1481–1534 | 1481–1534 |
+| 空带 | 1535–1719（185px） | 无（1535–1614 为正常行距） |
+| 第一首歌起点 | y=1720 | **y=1615**（上移 105px） |
+| 表头 `holderMeasured` | 105px | **0px** |
+
+Release（R8）：`symbols: source=cache resolved=40/40 scanMs=3926` →
+`install summary: hooks installed=77 skipped=0`，`logcat -b crash -d` **0 行**，
+冷启动 `TotalTime: 3579`。
+
+### 本轮需要如实记录的一次闪退（由我的调试脚本引起）
+
+`22:26:12` 宿主进程 `SIGABRT`：`dumpsys activity exit-info` 给出
+`reason=2 (SIGNALED) status=6`、`pss=0.97GB rss=1.2GB`，落点正好是我那个**重版**
+Frida 树遍历脚本（`find_band.js` 第一版，对每个相交节点再递归统计子树）的 10.67s 运行窗口；
+`/data/tombstones` 与 `/data/system/dropbox` 都没有对应条目，模块日志在崩溃前无任何异常行。
+判定为**调试脚本自身**（Frida 侧对整棵树反复 `Java.cast` / `Rect.$new`）导致的对象/内存压力，
+不是模块缺陷；随后改用"按 id 单点探测 + 只读少量属性"的轻量脚本，未再复现。
+记下来是因为：**调试手段本身也会把宿主搞崩，事后必须区分清楚，不能算成模块的问题。**
