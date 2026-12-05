@@ -1110,7 +1110,7 @@ hid playlist AI-submit promo row (FragmentViewPlaylistLocal#c -> 0x7f0a6cd0)
 ```
 
 界面复核：该行消失，「播放全部 / 暂无收藏」下面直接是「32首歌曲」，无空档。
-同页的「AI智能推荐相似歌曲 / 去听听」仍然在（未处理）。
+同页的「AI智能推荐相似歌曲 / 去听听」见后续 `PlaylistAiRecommendFeature` 记录（已解决）。
 
 ## 推荐卡「▶ 免费听」、迷你播放栏推广、进度条下方引导与全部剩余 `ba.d` 广告位（2026-12-04）
 
@@ -1379,3 +1379,31 @@ cold start TotalTime: 3419 ms（冷启动到 MediaActivity）
 - 「剩余掉到 900s 以下时自然触发」仍未验证：当日 10 次里已用 2 次，
   剩余额度 260243s ≈ 72 小时，短期内掉不下来。
 - `ad.probe.slots` 用的登记表类名 `ba.d` 未在 20.9.2 上复核（只影响探针，不影响拦截）。
+
+## 歌单页「AI智能推荐相似歌曲 / 去听听」横条清除（2026-12-05，Release R8）
+
+- **定位与机制（Frida 实机 + `rust_ASC` 20.6.4/20.8.8 核对）**：
+  - Frida 现场抓取 `MyCloudSongListFragment`（`FragmentViewPlaylistLocal` 内 `KGPullListView` 头部容器 `Y0`）下存在 `RelativeLayout id/fd50`（`0x7f0abfad`，`1440×126`），含左侧 `SkinCommonIconText id/bcj`（「AI智能推荐相似歌曲」）与右侧 `KGUITextView id/bcl`（「去听听」）。
+  - 现场用 Frida 置 `GONE` 后验证：`Y0` 与外层 `FrameLayout` 立即收拢为 `1440×0`，首曲 `Traveler's tale` `top` 由 `126` 变为 `0`（无残余间隙）。
+  - `MyCloudSongListFragment#eY()`（20.6.4 `OX()`）调用 `AiRecUtil.n(boolean)` 控制 `this.O3`；返回 `false` 时 `OU()`（20.6.4 `yU()`）直接走 `!this.O3` 分支不插入（或移除隐藏）该视图并跳过 `LU()` 曝光上报。
+- **实现**：新增 [PlaylistAiRecommendFeature.kt](app/src/main/java/dev/kugou/kugouhook/features/PlaylistAiRecommendFeature.kt)（hook ID `vip.ui.playlistAiRecommend`），通过未混淆类 `com.kugou.android.mymusic.playlist.airec.AiRecUtil` 上唯一的 `static boolean (boolean)` 签名直接拦截并返回 `false`。
+- **真机验收（PID `23396`）**：
+  - 冷启动 `symbols: source=cache resolved=40/40 scanMs=4226`、`hook installed: vip.ui.playlistAiRecommend -> com.kugou.android.mymusic.playlist.airec.AiRecUtil#n`、`install summary: hooks installed=78 skipped=0`。
+  - 进歌单页日志命中 `disabled playlist AI recommend row (AiRecUtil#n -> false)`，`uiautomator` 确认「32首歌曲」`[53,1423][276,1561]` 与首曲 `Traveler's tale` `[291,1601][617,1671]` 之间无该横条，且 `logcat -b crash -d` 为空。
+
+## 歌单页「歌单品味不错，用AI工具投稿赚赏金」改为前置拦截去动画（2026-12-05，Release R8）
+
+- **复现与根因**：原 `PlaylistAiSubmitPromoFeature` 挂在 `FragmentViewPlaylist*#c` 并在 200/800/2000ms 后扫树隐藏，真机打开歌单时仍能看到该行先弹出再收起的动画。Frida 现场定位 `onClick` 所属类 `com.kugou.android.mymusic.playlist.view.head.BannerRewardView`（20.6.4 / 20.8.8 / 20.9.2 未混淆且签名一致）：`BannerRewardView#a(View, Playlist, int count, RewardActionListener)` 在 `count >= 15` 时才 inflate 布局并调用 `RewardActionListener#onShow(46dp)` 展开高度，在 `count < 15` 时直接置 `GONE` 并回调 `onHide()`（槽位 2 高度归 0，无曝光上报、无展开动画）。
+- **改动**：重写 [PlaylistAiSubmitPromoFeature.kt](app/src/main/java/dev/kugou/kugouhook/features/PlaylistAiSubmitPromoFeature.kt)（[KugouTargets.PlaylistPromo](app/src/main/java/dev/kugou/kugouhook/targets/KugouTargets.kt)），通过 Tier 2 唯一签名拦截 `BannerRewardView#a` 并前置改传 `count = 0`。
+- **真机验收（PID `28226`）**：
+  - `hook installed: vip.ui.playlistAiSubmitPromo -> com.kugou.android.mymusic.playlist.view.head.BannerRewardView#a`，`install summary: hooks installed=77 skipped=0`。
+  - 打开「非纯音乐」歌单命中 `suppressed playlist AI-submit reward banner before show (BannerRewardView#a count=111 -> 0)`，界面与用户实测均无弹出/收缩动画，且 `logcat -b crash -d` 为空。
+
+## 首页下拉刷新「推荐内容免费听」提示条清除（2026-12-05，Release R8）
+
+- **定位（Frida 调用栈 + `rust_ASC` 20.6.4/20.8.8 核对）**：
+  - 首页推荐 tab 下拉刷新松手后，由 `KGUIPullToRefreshBase#onRefreshComplete()` 触发 `TingRecMainFragment` 私有静态 `onDelayCompleting` 回调（20.6.4 `JR` / 20.8.8 `VU` / 20.9.2 `QV`），经 `TingRecMainFragment#GU()`（20.6.4 `XS()`）取出 `"推荐内容免费听"` 并调用 `KG11RefreshingLoadingView#showMessageTip(String, boolean, long)`（及 `TingRecPullToLoadView#c(String, boolean)`）；另有切页 `onlytips` 自动提示路径 `TingRecPullToRefreshRecyclerView#R(String)`（20.6.4 `f(String)`）。
+- **实现**：新增 [HomeRefreshTipFeature.kt](app/src/main/java/dev/kugou/kugouhook/features/HomeRefreshTipFeature.kt)，精准匹配 `"推荐内容免费听"` 阻断以上三条提示入口（保留「网络不佳，首页更新失败」等状态提示），并通过 `ThreadLocal` 让同线程 `onDelayCompleting` 返回 `0L`，使刷新头立即回弹而不滞留 1000ms。
+- **真机验收（PID `36027`）**：
+  - 四条子钩（`ad.home.refreshTip.onlyTips` / `loadView` / `messageTip` / `delayComplete`）全部安装，`install summary: hooks installed=81 skipped=0`。
+  - 下拉刷新首页后命中 `suppressed home pull-to-refresh promo tip (KG11RefreshingLoadingView#showMessageTip -> '推荐内容免费听')`，界面无弹出横幅，刷新回弹干脆，`logcat -b crash -d` 为空。

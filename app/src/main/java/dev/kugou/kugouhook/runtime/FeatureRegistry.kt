@@ -7,6 +7,7 @@ import dev.kugou.kugouhook.features.FeedAdFeature
 import dev.kugou.kugouhook.features.HomeExtraAdSlotsFeature
 import dev.kugou.kugouhook.features.HomeFreeListenButtonFeature
 import dev.kugou.kugouhook.features.HomePromoFeature
+import dev.kugou.kugouhook.features.HomeRefreshTipFeature
 import dev.kugou.kugouhook.features.LBookCardPromoFeature
 import dev.kugou.kugouhook.features.MineBannerFeature
 import dev.kugou.kugouhook.features.MineExtraAdSlotsFeature
@@ -17,6 +18,7 @@ import dev.kugou.kugouhook.features.PlayerAdFeature
 import dev.kugou.kugouhook.features.PlayerCtrlTextEntryFeature
 import dev.kugou.kugouhook.features.PlayerExtraSlotsFeature
 import dev.kugou.kugouhook.features.PlayerPromoFeature
+import dev.kugou.kugouhook.features.PlaylistAiRecommendFeature
 import dev.kugou.kugouhook.features.PlaylistAiSubmitPromoFeature
 import dev.kugou.kugouhook.features.PopupAndPendantAdFeature
 import dev.kugou.kugouhook.features.SearchAdFeature
@@ -59,8 +61,10 @@ object FeatureRegistry {
             SidebarWebPromoFeature(),
             SingerPageBannerFeature(),
             PlaylistAiSubmitPromoFeature(),
+            PlaylistAiRecommendFeature(),
             FavBannerCarouselFeature(),
             HomeFreeListenButtonFeature(visibilityGuard),
+            HomeRefreshTipFeature(),
             MiniBarContactFeature(),
             PlayerCtrlTextEntryFeature(),
             PlayerExtraSlotsFeature(),

@@ -42,6 +42,7 @@ class KugouModule : XposedModule() {
 
         private const val AUDIT_FLAG = "kugouhook.audit"
         private const val LOG_FILE = "kugouhook.log"
+        private const val SYMBOL_CACHE_FILE = "kugouhook.symbols.json"
         private const val SCAN_MARKER_FILE = "kugouhook.scan"
         private const val SCAN_COOLDOWN_MS = 60_000L
     }
@@ -103,21 +104,38 @@ class KugouModule : XposedModule() {
             param.applicationInfo.sourceDir?.takeIf { it.isNotBlank() }?.let(::add)
             param.applicationInfo.splitSourceDirs?.filter { it.isNotBlank() }?.let(::addAll)
         }.distinct()
+        val scanEnabled = flags.enabled(Flags.DEXKIT_SCAN)
         // 启动路径只读缓存：扫描放主线程会把开屏钉住（进程被冻结时更会无限期停住）。
-        // `dexkit.rescan=1` 时故意当作未命中，走一次后台扫描 + 重启。
-        val cachedSymbols = if (flags.enabled(Flags.DEXKIT_RESCAN)) {
-            log.info("symbol cache bypassed (dexkit.rescan=1)")
-            null
-        } else {
-            SymbolResolver.loadCached(
-                hostApkPaths = hostApkPaths,
-                hostDataDir = param.applicationInfo.dataDir,
-                hostVersionCode = versionCode,
-                resolver = resolver,
-                log = log
-            )
+        // `dexkit.rescan=1` 时跳过旧缓存，但若缓存刚在冷却窗内重建完（自动重启回来），直接复用以避免卡在 deferred。
+        val bypassCacheForRescan = flags.enabled(Flags.DEXKIT_RESCAN) &&
+            scanEnabled &&
+            !isFreshSymbolCache(param.applicationInfo.dataDir)
+        val cachedSymbols = when {
+            bypassCacheForRescan -> {
+                log.info("symbol cache bypassed (dexkit.rescan=1)")
+                null
+            }
+            else -> {
+                if (flags.enabled(Flags.DEXKIT_RESCAN) && scanEnabled) {
+                    log.info("symbol cache freshly rebuilt, honoring cache despite dexkit.rescan=1")
+                }
+                SymbolResolver.loadCached(
+                    hostApkPaths = hostApkPaths,
+                    hostDataDir = param.applicationInfo.dataDir,
+                    hostVersionCode = versionCode,
+                    resolver = resolver,
+                    log = log
+                )
+            }
         }
-        val symbols = cachedSymbols ?: ResolvedSymbols.empty(source = ResolvedSymbols.SOURCE_PENDING)
+        val symbols = when {
+            cachedSymbols != null -> cachedSymbols
+            !scanEnabled -> {
+                log.info("symbol scan skipped (dexkit.scan=0)")
+                ResolvedSymbols.empty(source = ResolvedSymbols.SOURCE_DISABLED)
+            }
+            else -> ResolvedSymbols.empty(source = ResolvedSymbols.SOURCE_PENDING)
+        }
         log.info("symbols: ${symbols.summary()}")
 
         val hm = HookManager(
@@ -125,7 +143,7 @@ class KugouModule : XposedModule() {
             log = log,
             auditHits = audit,
             disabledIds = flags.list(Flags.HOOKS_OFF),
-            symbolsPending = cachedSymbols == null
+            symbolsPending = cachedSymbols == null && scanEnabled
         )
         hookManager = hm
 
@@ -141,7 +159,7 @@ class KugouModule : XposedModule() {
         FeatureRegistry.installAll(context)
         log.info("install summary: ${hm.summary()}")
 
-        if (cachedSymbols == null) {
+        if (cachedSymbols == null && scanEnabled) {
             scheduleSymbolScan(
                 module = this,
                 hostApkPaths = hostApkPaths,
@@ -206,8 +224,6 @@ class KugouModule : XposedModule() {
                 return@Thread
             }
             log.info("symbol scan finished: ${scanned.summary()}; restarting host once")
-            // 先让日志落盘再结束进程，否则重启理由只留在缓冲区里。
-            log.close()
             restartSelf()
         }, "kugouhook-symbol-scan")
         thread.isDaemon = true
@@ -237,6 +253,14 @@ class KugouModule : XposedModule() {
         return false
     }
 
+    private fun isFreshSymbolCache(hostDataDir: String?): Boolean {
+        if (hostDataDir.isNullOrBlank()) return false
+        val file = File(hostDataDir, "cache/$SYMBOL_CACHE_FILE")
+        if (!file.isFile) return false
+        val age = System.currentTimeMillis() - file.lastModified()
+        return age in 0L until SCAN_COOLDOWN_MS
+    }
+
     private fun restartSelf() {
         // 先拉起自身再结束进程：单靠 killProcess 之后宿主要等用户手动点开，
         // 与参考实现（先 startActivity 再 kill）保持一致。
@@ -249,6 +273,7 @@ class KugouModule : XposedModule() {
                 app.startActivity(launch)
             }
         }.onFailure { log.warn("relaunch intent failed: ${it.javaClass.simpleName}") }
+        log.close()
         runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
             .onFailure { log.warn("self restart failed: ${it.javaClass.simpleName}") }
         runCatching { kotlin.system.exitProcess(0) }

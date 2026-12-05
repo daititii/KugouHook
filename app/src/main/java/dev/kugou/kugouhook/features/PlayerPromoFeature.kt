@@ -439,15 +439,13 @@ class PlayerPromoFeature(
         val cart = ctx.resolver.findClass(KugouTargets.PlayerPromo.SHOPPING_CART)
         val entity = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_ENTITY)
         val options = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_FRONT_OPTIONS)
-        val target = runner?.let { r ->
-            ctx.resolver.findUniqueFieldByType(r, String::class.java)
-                ?: r.declaredFields.firstOrNull {
-                    !Modifier.isStatic(it.modifiers) && it.type == String::class.java
-                }?.also { it.isAccessible = true }
-        }
+        val stringFields = runner?.declaredFields
+            ?.filter { !Modifier.isStatic(it.modifiers) && it.type == String::class.java }
+            ?.onEach { it.isAccessible = true }
+            .orEmpty()
         val run = runner?.let { ctx.resolver.findExactVoid(it, "run") }
         if (utils == null || cart == null || entity == null || options == null ||
-            target == null || run == null
+            stringFields.isEmpty() || run == null
         ) {
             ctx.hooks.reportLoss(hookId, "playback popup presentation not found")
             return
@@ -463,8 +461,16 @@ class PlayerPromoFeature(
         ctx.hooks.install("$hookId.origin", capture) { chain -> chain.proceed() }
 
         ctx.hooks.install(hookId, run, requireVoid = true) { chain ->
-            val where = runCatching { target.get(chain.thisObject) as? String }.getOrNull().orEmpty()
-            val viaActivity = where == KugouTargets.PlayerPromo.FEE_INTERCEPT_ACTIVITY
+            val values = stringFields.mapNotNull { field ->
+                runCatching { field.get(chain.thisObject) as? String }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+            }
+            val viaActivity = KugouTargets.PlayerPromo.FEE_INTERCEPT_ACTIVITY in values
+            val where = if (viaActivity) {
+                KugouTargets.PlayerPromo.FEE_INTERCEPT_ACTIVITY
+            } else {
+                values.firstOrNull().orEmpty()
+            }
             val flag = if (viaActivity) seenActivity else seenBroadcast
             if (flag.compareAndSet(false, true)) {
                 ctx.log.info(

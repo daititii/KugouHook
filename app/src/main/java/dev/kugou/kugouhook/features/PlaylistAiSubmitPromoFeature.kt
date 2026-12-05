@@ -1,9 +1,6 @@
 package dev.kugou.kugouhook.features
 
 import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.TextView
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.targets.KugouTargets
@@ -13,9 +10,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 歌单详情页头部的「歌单品味不错，用AI工具投稿赚赏金」投稿引导条。
  *
- * 该文案写死在独立布局 XML 属性里，整包字符串表与 Dex 均无常量；因此挂在歌单页外壳
- * `FragmentViewPlaylistLocal` / `FragmentViewPlaylistNet` 的内容切换回调后，仅在该局部
- * 视图树内按文案匹配 `TextView` 并隐藏其外层两级以内的包装容器（零全局钩子、零 `0x7f0a...` ID）。
+ * 原方案在页面切换后延迟 200/800/2000ms 扫树置 `GONE`，虽然能收掉行，但 `BannerRewardView#a`
+ * 会先调 `RewardActionListener#onShow(46dp)` 展开头图高度，用户仍能看到弹出后再缩回的动画。
+ *
+ * 根因与前置拦截点（`20.6.4` / `20.8.8` / `20.9.2` 三版类与签名完全一致）：
+ * - `BannerRewardView#a(View, Playlist, int count, RewardActionListener)` 在 `count < 15` 时
+ *   根本不 inflate 布局，也不触发 `onShow(46dp)` 与曝光埋点，直接走宿主自带的
+ *   `ViewUtils.h1(this.a, 8)` + `listener.onHide()`（将槽位 2 预留高度归 0）。
+ * - 拦截该方法将第 3 个参数 `count` 改为 `0`，实现零动画、零布局展开、零闪烁前置屏蔽。
  */
 class PlaylistAiSubmitPromoFeature : Feature {
 
@@ -25,89 +27,40 @@ class PlaylistAiSubmitPromoFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         val hookId = "vip.ui.playlistAiSubmitPromo"
-        val pageFragment = ctx.resolver.findClass(KugouTargets.PlaylistPromo.PAGE_FRAGMENT)
-        if (pageFragment == null) {
-            ctx.hooks.reportLoss(hookId, "${KugouTargets.PlaylistPromo.PAGE_FRAGMENT} not found")
+        val owner = ctx.resolver.findClass(KugouTargets.PlaylistPromo.BANNER_REWARD_VIEW)
+        val listener = ctx.resolver.findClass(KugouTargets.PlaylistPromo.BANNER_REWARD_LISTENER)
+        if (owner == null || listener == null) {
+            ctx.hooks.reportLoss(hookId, "${KugouTargets.PlaylistPromo.BANNER_REWARD_VIEW} not found")
             return
         }
 
-        var installed = 0
-        for (className in listOf(
-            KugouTargets.PlaylistPromo.PAGE_VIEW_LOCAL,
-            KugouTargets.PlaylistPromo.PAGE_VIEW_NET
-        )) {
-            val owner = ctx.resolver.findClass(className) ?: continue
-            // (KGFrameworkFragment, boolean) -> void：页面内容切换回调
-            val bind = owner.declaredMethods.firstOrNull { method ->
-                !Modifier.isStatic(method.modifiers) &&
-                    method.returnType == java.lang.Void.TYPE &&
-                    method.parameterCount == 2 &&
-                    method.parameterTypes[0] == pageFragment &&
-                    method.parameterTypes[1] == java.lang.Boolean.TYPE
-            }
-            if (bind == null) continue
-            bind.isAccessible = true
-            installed++
-            ctx.hooks.install(hookId, bind, requireVoid = true) { chain ->
-                val result = chain.proceed()
-                val host = chain.thisObject as? View
-                if (host != null) {
-                    // 内容可能是异步 attach 的，在局部子树上轻量复查几次
-                    for (delay in HIDE_DELAYS_MS) {
-                        host.postDelayed(
-                            {
-                                runCatching {
-                                    val row = findAiSubmitRow(host) ?: return@runCatching
-                                    if (row.visibility != View.GONE) {
-                                        row.visibility = View.GONE
-                                        if (logged.compareAndSet(false, true)) {
-                                            ctx.log.info(
-                                                "hid playlist AI-submit promo row " +
-                                                    "(${className.substringAfterLast('.')}#${bind.name} -> GONE)"
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            delay
-                        )
-                    }
-                }
-                result
-            }
+        val bind = ctx.resolver.findUniqueMethod(owner) { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnType == Void.TYPE &&
+                m.parameterCount == 4 &&
+                m.parameterTypes[0] == View::class.java &&
+                m.parameterTypes[2] == Int::class.javaPrimitiveType &&
+                m.parameterTypes[3] == listener
+        }
+        if (bind == null) {
+            ctx.hooks.reportLoss(hookId, "BannerRewardView#a(View,Playlist,int,Listener) not matched")
+            return
         }
 
-        if (installed == 0) {
-            ctx.hooks.reportLoss(hookId, "playlist page view bind method not found")
-        }
-    }
-
-    private fun findAiSubmitRow(root: View): View? {
-        val queue = ArrayDeque<View>()
-        queue.addLast(root)
-        while (queue.isNotEmpty()) {
-            val v = queue.removeFirst()
-            if (v.visibility == View.GONE) continue
-            if (v is TextView && v.text?.toString()?.contains(ANCHOR_TEXT) == true) {
-                val linearParent = v.parent as? ViewGroup ?: return v
-                val frameParent = linearParent.parent as? FrameLayout
-                return if (frameParent != null && frameParent.childCount == 1) {
-                    frameParent
-                } else {
-                    linearParent
-                }
+        ctx.hooks.install(hookId, bind, requireVoid = true) { chain ->
+            val args = chain.args
+            val count = args.getOrNull(2) as? Int ?: 0
+            if (count >= SHOW_THRESHOLD && logged.compareAndSet(false, true)) {
+                ctx.log.info(
+                    "suppressed playlist AI-submit reward banner before show " +
+                        "(BannerRewardView#${bind.name} count=$count -> 0)"
+                )
             }
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    queue.addLast(v.getChildAt(i))
-                }
-            }
+            chain.proceed(arrayOf(args.getOrNull(0), args.getOrNull(1), 0, args.getOrNull(3)))
         }
-        return null
     }
 
     private companion object {
-        const val ANCHOR_TEXT = "AI工具投稿"
-        val HIDE_DELAYS_MS = longArrayOf(200L, 800L, 2000L)
+        const val SHOW_THRESHOLD = 15
     }
 }

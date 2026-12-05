@@ -127,11 +127,12 @@ object KugouTargets {
             "com.kugou.android.netmusic.bills.singer.detail.data.SingerPageBannerResult\$DataBean"
     }
 
-    /** 歌单详情页外壳类型（内容按局部视图树文案匹配隐藏）。 */
+    /** 歌单详情页头部「歌单品味不错，用AI工具投稿赚赏金」推广条控制类（20.6.4 / 20.8.8 / 20.9.2 未混淆）。 */
     object PlaylistPromo {
-        const val PAGE_VIEW_LOCAL = "com.kugou.framework.uiframe.FragmentViewPlaylistLocal"
-        const val PAGE_VIEW_NET = "com.kugou.framework.uiframe.FragmentViewPlaylistNet"
-        const val PAGE_FRAGMENT = "com.kugou.page.core.KGFrameworkFragment"
+        const val BANNER_REWARD_VIEW =
+            "com.kugou.android.mymusic.playlist.view.head.BannerRewardView"
+        const val BANNER_REWARD_LISTENER =
+            "com.kugou.android.mymusic.playlist.view.head.BannerRewardView\$RewardActionListener"
     }
 
     object PlayerPromo {

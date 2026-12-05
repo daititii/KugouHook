@@ -486,19 +486,25 @@ class AutoClaimFeature : Feature {
      * 不去猜哪一个才是"真正对外的方法"：照宿主自己的装配方式补参数。
      * - 下标 0 = 任务 id 数组；
      * - 下标 1 = 扩展请求体，空串；
-     * - 其余 boolean：**末位 true**（完整模式，等价于 `l()`——它会让宿主顺带回写
-     *   `area_id` 静态缓存与 auto-open 配置），中间位 false（不追加宿主默认的那批 id，
-     *   避免把一堆我们没见过的 taskId 塞进请求）。
+     * - boolean 参数：首个 boolean（`withDefaults`）始终传 `false`（不追加宿主默认的那批 id），
+     *   当有 2 个及以上 boolean（如 20.9.2 的 4 参 `s(ids, ext, withDefaults, full)`）时，
+     *   仅末位（`full`）传 `true`（等价于 `l()`，回写 `area_id` 与 auto-open 配置）。
      */
     private fun buildQualificationArgs(m: Method, ids: org.json.JSONArray): Array<Any?> {
-        val args = arrayOfNulls<Any?>(m.parameterTypes.size)
+        val types = m.parameterTypes
+        val totalBooleans = types.count { it == java.lang.Boolean.TYPE }
+        var seenBooleans = 0
+        val args = arrayOfNulls<Any?>(types.size)
         for (i in args.indices) {
-            args[i] = when (m.parameterTypes[i]) {
+            args[i] = when (types[i]) {
                 org.json.JSONArray::class.java -> ids
                 String::class.java -> ""
                 Integer.TYPE -> 0
                 java.lang.Long.TYPE -> 0L
-                java.lang.Boolean.TYPE -> i == args.size - 1
+                java.lang.Boolean.TYPE -> {
+                    seenBooleans++
+                    totalBooleans >= 2 && seenBooleans == totalBooleans
+                }
                 else -> null
             }
         }

@@ -42,9 +42,11 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── MineFreeListenCardFeature.kt 「我的」页全天免费听卡（20.8.8 新增，proceed 后藏专用容器 czy0）
 │   ├── SidebarWebPromoFeature.kt 播放页「听歌回忆」侧栏 H5 推广清理（hook PlayerLeftSlideWebFragment 注入 CSS/JS）
 │   ├── SingerPageBannerFeature.kt 歌手页轮播 singer_page_banner 推广页（按字段类型清空 ads）
-│   ├── PlaylistAiSubmitPromoFeature.kt 歌单详情页「AI工具投稿赚赏金」引导条（布局 id/v9z 按页隐藏）
+│   ├── PlaylistAiSubmitPromoFeature.kt 歌单详情页「AI工具投稿赚赏金」引导条（`BannerRewardView#a` 前置传 count=0 走隐藏分支，零动画）
+│   ├── PlaylistAiRecommendFeature.kt 歌单详情页「AI智能推荐相似歌曲 / 去听听」横条（`AiRecUtil#n(boolean)` 返回 false）
 │   ├── FavBannerCarouselFeature.kt 「我喜欢」「最近播放」顶部 ViewFlipper 轮播横幅（VIP 空框 / AIK / 红心雷达 / 蓝宠唤醒）
 │   ├── HomeFreeListenButtonFeature.kt 推荐卡标题栏「▶ 免费听」按钮（按文本藏 `flPlayallViewGroup`，复用为「查看歌单」时恢复）
+│   ├── HomeRefreshTipFeature.kt 首页下拉刷新「推荐内容免费听」提示条拦截并即时收起刷新头
 │   ├── MiniBarContactFeature.kt   迷你播放栏顶部全套 ContactContainer 推广条（`vip.contact.a` 统一判定放行/拦截）
 │   ├── PlayerCtrlTextEntryFeature.kt 播放页进度条下方引导槽位 `CtrlTextEntryHostView` 永久隐藏
 │   ├── PlayerExtraSlotsFeature.kt 播放页补充广告位（`play_banner` / `playpage_link` getter 返回 null）
@@ -541,13 +543,15 @@ k0#o1(KGMusicWrapper)
 | 首页听书卡标题右侧「超值开通即享畅听」 | `ProgramBean#canShowLBookVipEntrance(ProgramBean)` | ✅ `LBookCardPromoFeature` |
 | 首页 / 我的 昵称右侧「靓」徽标 | `VanityNumberGuideAnimationView` 的两个图片加载方法 | ✅ `VanityNumberGuideFeature` |
 | 「我的」页免费听卡（免费听 / 剩余分钟 / 进度 / 查看详情） | `mine.tile.h#Sa(h$e)` → 卡片根 `id/czy0` | ✅ `MineFreeListenCardFeature` |
-| 歌单详情页「歌单品味不错，用AI工具投稿赚赏金」 | 布局 `layout/f10` 根 `id/v9z`；页面 `FragmentViewPlaylist*#c` 后按 id 收 | ✅ `PlaylistAiSubmitPromoFeature` |
+| 歌单详情页「歌单品味不错，用AI工具投稿赚赏金」 | 未混淆类 `BannerRewardView#a(View, Playlist, int, RewardActionListener)` 前置改传 `count = 0` | ✅ `PlaylistAiSubmitPromoFeature` |
 | 首页推荐卡标题右侧「▶ 免费听」 | `TingRecCardHeaderLayout#F()` + `ViewVisibilityGuard` 文本条件守护 | ✅ `HomeFreeListenButtonFeature` |
 | 迷你播放栏顶部全套推广条 | `vip.contact.a` 类字符串字段识别 `VipPlayBarContactContainer` / `VipDiscoveryPlayPageBarContactContainer` | ✅ `MiniBarContactFeature` |
 | 播放页进度条下方引导槽位 | `CtrlTextEntryHostView` `(Any, Function0, Function0) -> void`（`a`/`g`）置 `GONE` | ✅ `PlayerCtrlTextEntryFeature` |
 | 播放页底部 `PlayerListenPanel` 开屏上移动作 | `PlayerListenPanel#setPanelStatus(...)` 拦展示态、置 `GONE` 并跳过动画 | ✅ `PlayerPromoFeature` |
 | 播放页歌手/歌曲勋章星环弹窗 | `he0.a#K()` / `ib0.a#K()`（锚点 `"isShow 未打开播放页，不显示"`）返回 `false` | ✅ `PlayerPromoFeature` |
 | 「我喜欢」「最近播放」顶部轮播条（VIP 空框 / AIK / 红心雷达 / 蓝宠唤醒） | 20.8.8 `pe2.d1#t(List)` 传入空列表 + `pe2.i2#a()` 关 AB；20.6.4 `w92.f#a` 跳过挂载 | ✅ `FavBannerCarouselFeature` |
+| 歌单详情页「AI智能推荐相似歌曲 / 去听听」横条 | 未混淆类 `AiRecUtil#n(boolean)` 唯一 `(boolean) -> boolean` 签名返回 `false` | ✅ `PlaylistAiRecommendFeature` |
+| 首页下拉刷新「推荐内容免费听」提示条 | `KG11RefreshingLoadingView#showMessageTip` / `TingRecPullToLoadView#c` / `TingRecPullToRefreshRecyclerView` 按文案拦截并使 `onDelayCompleting` 返回 `0L` | ✅ `HomeRefreshTipFeature` |
 
 「首页听书卡开通入口」的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
 整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点；`ProgramBean#canShowLBookVipEntrance`
