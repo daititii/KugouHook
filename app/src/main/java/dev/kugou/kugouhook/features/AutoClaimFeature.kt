@@ -405,18 +405,35 @@ class AutoClaimFeature : Feature {
         // 于是指定一个不在当前任务表里的 id 会被当成单值任务提交，
         // 表现成"任务退化成只能拿 1800"，把排查带偏过一次。
         // 现在查不到就明说，不提交。
+        //
+        // 例外：显式给了 `reward.forceSeconds` 时允许构造一个"只为探测服务端上限"的候选，
+        // 因为这条路径的全部意义就是绕开任务表去试任意 (taskId, seconds) 组合。
+        // 这条分支会打出 WARN，正常使用永远不会走到。
         val forced = ctx.flags.raw(Flags.REWARD_FORCE_TASK)?.trim().orEmpty()
+        val forcedSeconds = ctx.flags.raw(Flags.REWARD_FORCE_SECONDS)?.trim()?.toIntOrNull() ?: 0
         val ids = when {
             forced.isNotEmpty() -> {
                 val hit = candidateIds.firstOrNull { it.id == forced }
-                if (hit == null) {
-                    ctx.log.warn(
-                        "auto claim: forceTask=$forced not in current task table " +
-                            "(${candidateIds.size} candidates), skipping submit"
-                    )
-                    return
+                when {
+                    // 显式指定秒数时**无条件覆盖**任务卡的值，哪怕任务在表里。
+                    // 否则 `RecommendationFreeDialog` 这种"表里有、卡片 1800"的任务
+                    // 永远只能报 1800，根本探不到服务端上限。
+                    forcedSeconds > 0 -> {
+                        ctx.log.warn(
+                            "auto claim: forceTask=$forced forceSeconds=$forcedSeconds " +
+                                "(overriding ${hit?.let { "task card ${it.seconds}s" } ?: "missing card"}; diagnostic only)"
+                        )
+                        listOf(TaskCandidate(forced, 1, forcedSeconds))
+                    }
+                    hit != null -> listOf(hit)
+                    else -> {
+                        ctx.log.warn(
+                            "auto claim: forceTask=$forced not in current task table " +
+                                "(${candidateIds.size} candidates), skipping submit"
+                        )
+                        return
+                    }
                 }
-                listOf(hit)
             }
             else -> candidateIds.ifEmpty { listOf(TaskCandidate(FALLBACK_TASK_ID, 1, 0)) }
         }

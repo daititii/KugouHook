@@ -897,3 +897,61 @@ auto claim: qualification left=173967s used=1/10        ← 刷新成功（修�
 ```
 
 `ImportPlaylist` 在 20.9.2 上仍是候选第一名（`1/86400s`），请求多少发多少，未被截断。
+
+## 十六、h5_task：`task_type == 3` 才是"能申请超大"的真正来源（2026-12-05）
+
+### 16.1 结论先说
+
+**跟宿主版本无关。** 20.6.4 能报 36000 拿到 36000，是因为当时打的是一条
+`task_type == 3` 的 **h5_task**；后来换成普通任务，普通任务一律按卡片 `seconds` 截断。
+
+### 16.2 `issued_detail` 的首段就是服务端的任务分类
+
+| 实测 | `issued_detail` | 结果 |
+|---|---|---|
+| `RecommendationFreeDialog` 报 1800 | `dynamic task, 1800,1800,s_seconds == c_seconds` | 发 1800 |
+| `freemodebanner` 报 10800 | `, 1800,10800,c_seconds > max_seconds` | 截成 1800 |
+| `ImportPlaylist` 报 86400 | `, 86400,86400,s_seconds == c_seconds` | 发 86400 |
+
+首段为空 = 普通任务（受 `max_seconds` 约束）；首段写 `dynamic task` = h5_task（不按卡片封顶）。
+20.6.4 上那两次成功的 detail 都以 `dynamic task` 开头，与今天在 20.9.2 上看到的**完全一致**。
+
+### 16.3 h5_task 有次数，用完就 30031
+
+`RecommendationFreeDialog` 今天被领过一次（1800s），随后再报就返回：
+
+```
+{"status":0,"error_code":30031,"data":{"message":"user h5_task privileges limit exceeded"}}
+```
+
+再拉 qualification，该任务的 `total_number=1, used_times=1` —— 已经用满。
+
+58 条任务里**只有它一条** `task_type == 3`（其余 31 条 type=1、26 条 type=5）。
+
+### 16.4 为什么"后来就不行了"
+
+不是能力消失，是**选择策略变了**：
+
+- 20.6.4 时期的实现是 `CLAIM_SECONDS = 10800` 写死 + 固定 taskId，天天砸在 h5_task 上；
+- 现在的实现按「预期实发量」排序，h5_task 卡片只有 1800 秒，排在
+  `ImportPlaylist`(86400) 和阶梯任务(6000) 后面，**永远轮不到**。
+
+配上 `reward.forceSeconds` 可以直接验证这条路径仍然存在（见 16.6）。
+
+### 16.5 顺带纠正两个旧假设
+
+- `total_number == 1` **不等于** h5_task：`freemodebanner` 也是 1，但它报 10800 仍被截成 1800。
+- `task_type` 的 `3` 与 `1/5` 是两类东西：1/5 决定**客户端**怎么算秒数，3 决定**服务端**放不放行。
+
+### 16.6 未探到的上限
+
+h5_task 到底允许多大没探到：20.6.4 试到 36000 都原样通过。今天唯一的 h5_task 已被
+1800 消耗掉，要等它次日重置才能继续往上试。`reward.forceSeconds` 已经留好，明天直接
+报 86400 / 604800 各试一次即可。
+
+### 16.7 新增诊断开关
+
+`reward.forceSeconds=<n>`：跳过"申请值跟着任务卡走"的推导，直接指定申请秒数，
+与 `reward.forceTask` 配合可对任意 `(taskId, seconds)` 组合提交。
+**无条件覆盖任务卡的 `seconds`**（否则表里已有的任务只会报它自己的值，探不到上限）。
+仅在两个开关同时显式给出时才构造候选，并打 WARN 标注 `diagnostic only`。

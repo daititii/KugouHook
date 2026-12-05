@@ -1407,3 +1407,77 @@ cold start TotalTime: 3419 ms（冷启动到 MediaActivity）
 - **真机验收（PID `36027`）**：
   - 四条子钩（`ad.home.refreshTip.onlyTips` / `loadView` / `messageTip` / `delayComplete`）全部安装，`install summary: hooks installed=81 skipped=0`。
   - 下拉刷新首页后命中 `suppressed home pull-to-refresh promo tip (KG11RefreshingLoadingView#showMessageTip -> '推荐内容免费听')`，界面无弹出横幅，刷新回弹干脆，`logcat -b crash -d` 为空。
+
+## 免费听「能申请超大」的根源定位（2026-12-05，20.9.2 / 20929）
+
+起因是一个疑问：20.6.4 上能申请一个很大的值（实测 36000s 原样通过），换版本后不行了。
+本轮把它定位到底，结论是**与宿主版本无关**。
+
+### 当天状态
+
+```
+14:22:53  auto claim: qualification left=204243s used=0/10 canShow=1 area=02
+          steps=[1800, 1200, 1800, 1200, 1800, 1200, 1800, 1200, 1800, 1200]
+          candidates=50 top=ImportPlaylist(1/86400s),pushtips(5/6000s),playPagePendant(5/6000s)
+14:22:53  probe reward.task count=58 notable=ImportPlaylist=86400s
+```
+
+任务表 58 条，`task_type` 分布：`1` 共 31 条、`5` 共 26 条、**`3` 仅 1 条**
+（`RecommendationFreeDialog`，`total_number=1, used_times=0`）。
+
+### 实验一：h5_task 用 1800 领了一次
+
+```
+14:24:46  submit RecommendationFreeDialog type=3 level=1 asked=1800s
+14:24:46  granted=1800s detail=dynamic task, 1800,1800,s_seconds == c_seconds
+```
+
+`issued_detail` 首段 `dynamic task` —— 与 20.6.4 那两次成功记录的格式完全一致。
+
+### 实验二：同一个 h5_task 再报 10800
+
+```
+14:25:31  [WARN] forceTask=RecommendationFreeDialog forceSeconds=10800 (overriding task card 1800s)
+14:25:31  submit RecommendationFreeDialog type=1 level=1 asked=10800s
+14:25:32  [WARN] status=0 error=30031
+          raw={"status":0,"error_code":30031,"data":{"message":"user h5_task privileges limit exceeded"}}
+```
+
+次数用完，服务端直接拒。
+
+### 实验三：对照组 —— 普通任务报同样的 10800
+
+```
+14:25:59  submit freemodebanner type=1 level=1 asked=10800s
+14:25:59  [WARN] granted 1800s (asked 10800s, server capped) detail=, 1800,10800,c_seconds > max_seconds
+```
+
+`freemodebanner` 的 `total_number` 同样是 1，但**不是** h5_task，照样按卡片 1800 截断。
+这说明 `total_number == 1` 不是判据，`task_type == 3` 才是。
+
+### 实验四：确认消耗
+
+```
+14:26:42  probe reward.task[22] ... task_id="RecommendationFreeDialog", task_type=3,
+          total_number=1, used_times=1
+```
+
+### 机制
+
+| 任务类别 | 客户端行为 | 服务端行为 | `issued_detail` 首段 |
+|---|---|---|---|
+| `task_type` 1 / 5 | 单值 / 阶梯算秒数 | 按 `max_seconds`（= 卡片 `seconds`）截断 | 空 |
+| `task_type == 3`（h5_task） | 照卡片 | **不封顶**，客户端报多少发多少 | `dynamic task` |
+
+所以 20.6.4 的 36000 来自 h5_task；后来失效是因为模块改成「按预期实发量排序候选」，
+h5_task 卡片只有 1800 秒，排在 `ImportPlaylist`(86400) 与阶梯任务(6000) 之后，从未被选中。
+
+### 本轮消耗
+
+`used` 0 → 2/10（一次 h5_task 1800s、一次普通任务 1800s），`left` 204243 → 207614。
+为了定位花掉两次，其中 h5_task 那次本可以报更大值，属于测试设计失误，记在这里。
+
+### 未探到
+
+h5_task 的秒数上限。20.6.4 试到 36000 都通过，今天该任务已用满，需次日重置后
+用 `reward.forceTask=RecommendationFreeDialog` + `reward.forceSeconds=<n>` 继续往上探。

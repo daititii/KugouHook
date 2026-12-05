@@ -112,6 +112,17 @@ class Flags(hostDataDir: String?) {
         /** 调试用：忽略剩余时长阈值，立刻触发一次补时长。 */
         const val REWARD_FORCE_CLAIM = "reward.forceClaim"
 
+        /**
+         * 调试用：跳过"申请多少秒跟着任务卡走"的推导，直接指定申请值。
+         *
+         * 只用于**探测服务端上限**：配合 `reward.forceTask`，可以对任意 taskId
+         * 申请任意秒数，观察 `issued_detail` 里到底是被放行（`s_seconds < c_seconds`）
+         * 还是被截断（`c_seconds > max_seconds`）。
+         *
+         * 不设时行为完全不变。
+         */
+        const val REWARD_FORCE_SECONDS = "reward.forceSeconds"
+
         /** 调试用：探针把整张任务表逐条打出来（默认只打大额任务与汇总行）。 */
         const val REWARD_PROBE_FULL = "reward.probeFull"
 
