@@ -79,23 +79,69 @@ object FeatureRegistry {
         )
     }
 
-    fun installAll(ctx: FeatureContext) {
-        for (feature in createFeatures()) {
-            if (feature.requiresAuditedVersion && !ctx.isAuditedVersion) {
-                ctx.log.info("skip ${feature.id}: unsupported host version ${ctx.hostVersionCode}")
-                continue
-            }
+    /**
+     * 逐条隔离装配，并在装配后用 [HostBaseline] 对账。
+     *
+     * **这里刻意不读宿主版本号做任何分支判断。** 早先靠 `HostProfile.V20649` 之类判断
+     * "这个功能是不是新版本才有"，效果是每升一个宿主版本都得回来补一条，补错还会把真回归静音。
+     * 现在改成：装上了什么就记什么，下一轮同一版本拿它当基线对账，丢失的当场报出来。
+     */
+    fun installAll(ctx: FeatureContext, baseline: HostBaseline) {
+        val expected = baseline.expectedFor(ctx.hostVersionCode)
+        val features = createFeatures()
+        val enabled = LinkedHashSet<String>()
+        val installed = LinkedHashSet<String>()
+
+        for (feature in features) {
             if (!feature.isEnabled(ctx)) {
                 ctx.log.info("${feature.id} disabled")
                 continue
             }
+            enabled += feature.id
+            val installedBefore = ctx.hooks.installedCount()
             val startNs = System.nanoTime()
-            runCatching { feature.install(ctx) }
-                .onSuccess {
-                    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
-                    ctx.log.debug("feature ${feature.id} [${feature.category}] finished in ${elapsedMs}ms")
-                }
-                .onFailure { ctx.log.error("${feature.id} failed", it) }
+            ctx.hooks.beginFeature(feature.id)
+            try {
+                runCatching { feature.install(ctx) }
+                    .onSuccess {
+                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
+                        ctx.log.debug(
+                            "feature ${feature.id} [${feature.category}] finished in ${elapsedMs}ms"
+                        )
+                    }
+                    .onFailure { ctx.log.error("${feature.id} failed", it) }
+            } finally {
+                ctx.hooks.endFeature()
+            }
+            if (ctx.hooks.installedCount() > installedBefore) {
+                installed += feature.id
+            } else if (feature.category == FeatureCategory.CORE) {
+                // 一条 hook 都没装上：要么这个宿主版本没这个入口，要么真的破了。
+                ctx.log.info("feature ${feature.id}: no hooks on host ${ctx.hostVersionCode}")
+            }
         }
+
+        // 只在拿到过符号缓存的那一轮对账并落盘：首启符号未就绪时全体装不上，
+        // 这时候写基线会把"暂时没装上"记成"本来就该没有"，之后真破了反而静音。
+        if (!ctx.hasSymbols) {
+            ctx.log.info("host baseline not updated (symbols not ready): ${baseline.describe(ctx.hostVersionCode)}")
+            return
+        }
+
+        if (expected != null) {
+            for (id in (expected intersect enabled) - installed) {
+                ctx.log.warn(
+                    "REGRESSION: feature $id installed no hooks on host ${ctx.hostVersionCode} " +
+                        "(it worked before on this build)"
+                )
+            }
+        }
+
+        val disabled = features.map { it.id }.filterTo(LinkedHashSet()) { it !in enabled }
+        baseline.record(ctx.hostVersionCode, installed)
+        ctx.log.info(
+            "host baseline updated (${baseline.describe(ctx.hostVersionCode)}): " +
+                "features=${installed.size}/${enabled.size} enabled (disabled=${disabled.size})"
+        )
     }
 }

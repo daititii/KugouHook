@@ -19,16 +19,6 @@ class AutoClaimFeature : Feature {
 
     override val id = "auto-claim"
 
-    /**
-     * 曾经是 `true`：宿主换版本就整套不装。
-     *
-     * 20.8.8 上来后这条直接把功能关死了（日志 `skip auto-claim: unsupported host version 20889`），
-     * 而实际需要改的只有"类名/方法名/参数个数"三处漂移。发奖协议本身没变，
-     * 挡在版本号上等于放弃已有的跨版本定位能力。现在改成乐观安装：
-     * 每条规则自己按语义锚点定位，定位不到只丢自己，由 `install summary` 记账。
-     */
-    override val requiresAuditedVersion = false
-
     private val total = AtomicInteger(0)
     private val busy = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
@@ -120,7 +110,7 @@ class AutoClaimFeature : Feature {
                 "(cooldown ${RETRY_COOLDOWN_MS / 1000}s), amount = task's own quota"
         )
         ctx.log.info(
-            "auto claim targets [${ctx.profileLabel}]: " +
+            "auto claim targets [host ${ctx.hostVersionCode}]: " +
                 "qualification=${q?.let { "${it.declaringClass.name}#${it.name}" } ?: "unresolved"} " +
                 "submit=${s?.let { "${it.declaringClass.name}#${it.name}(${it.parameterTypes.size})" } ?: "unresolved"}"
         )

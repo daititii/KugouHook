@@ -3,7 +3,6 @@ package dev.kugou.kugouhook.features
 import android.view.View
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
@@ -32,11 +31,7 @@ class MineFreeListenCardFeature : Feature {
         val bind = ctx.symbols.mineFreeListenBindMethod?.resolve(ctx.resolver)
         val init = ctx.symbols.mineFreeListenInitMethod?.resolve(ctx.resolver)
         if (bind == null) {
-            if (ctx.profile == HostProfile.V20649) {
-                ctx.log.info("mine all-day free-listen card not present on ${ctx.hostVersionCode}")
-            } else {
-                ctx.hooks.reportLoss(hookId, "mineFreeListenBindMethod not resolved (${ctx.symbols.summary()})")
-            }
+            ctx.hooks.reportLoss(hookId, "mineFreeListenBindMethod not resolved (${ctx.symbols.summary()})")
             return
         }
 

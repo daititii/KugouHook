@@ -13,7 +13,7 @@ LSPosed 模块，目标进程 `com.kugou.android` 主进程。做**界面层**�
 | 项 | 值 |
 |---|---|
 | 工作区 | `G:\hook_test`；仓库 `G:\hook_test\KugouHook` |
-| 宿主版本 | 酷狗 20.6.4 / versionCode `20649`（`KugouModule.AUDITED_VERSION_CODE`） |
+| 宿主版本 | 运行期解析，**代码里不认版本号**；验证机为酷狗 20.9.2 / versionCode `20929`（20.6.4 / 20889 为历史基线） |
 | 设备 | 小米 23117RK66C / Android 16 / arm64 / `adb -s 1b862d7c` |
 | 框架 | LSPosed v2.2.1（7912），Modern API 102 |
 | 构建 | `.\gradlew.bat --offline :app:assembleDebug :app:assembleRelease` |
@@ -336,3 +336,7 @@ Frida 脚本已移出本仓库，存在 `G:\hook_test\frida`，不进 git，仅�
 - 不发布"编译通过但没上机验证"的版本。
 - 不在 README 里写内部规则数量、类名清单这类只对开发者有意义的细节。
 - 不为了"让功能看起来更多"去 hook 与广告无关的路径。
+- **不往代码里加宿主版本号表、版本枚举或"这个功能是新版才有"的版本分支。** 目标符号一律
+  运行期解析；某个 hook 点是不是这个版本才有，交给 `cache/kugouhook.host-baseline.json`
+  自学习（见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的「宿主基线」）。
+  加一行版本表不改变任何行为，却让每次宿主升级都得回来改一次——这正是已经删掉的东西。

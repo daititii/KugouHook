@@ -6,6 +6,7 @@ import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.runtime.FeatureRegistry
 import dev.kugou.kugouhook.runtime.Flags
 import dev.kugou.kugouhook.runtime.HookManager
+import dev.kugou.kugouhook.runtime.HostBaseline
 import dev.kugou.kugouhook.runtime.ModuleLog
 import dev.kugou.kugouhook.runtime.ModuleMeta
 import dev.kugou.kugouhook.targets.KugouTargets
@@ -38,7 +39,6 @@ class KugouModule : XposedModule() {
     companion object {
         private const val UNKNOWN_PROCESS = "<unknown>"
         const val TARGET_PACKAGE = KugouTargets.TARGET_PACKAGE
-        private const val AUDITED_VERSION_CODE = KugouTargets.AUDITED_VERSION_CODE
 
         private const val AUDIT_FLAG = "kugouhook.audit"
         private const val LOG_FILE = "kugouhook.log"
@@ -78,17 +78,17 @@ class KugouModule : XposedModule() {
         log.info("module: ${ModuleMeta.describe(this)}")
 
         val versionCode = readVersionCode(param)
-        val isAudited = versionCode == AUDITED_VERSION_CODE
-        val supportedLabel = KugouTargets.SUPPORTED_HOSTS[versionCode]
-        when {
-            isAudited -> log.info("host versionCode=$versionCode matches the audited build")
-            supportedLabel != null ->
-                log.info("host versionCode=$versionCode matches supported profile ($supportedLabel)")
-            else -> log.warn(
-                "host versionCode=$versionCode != audited $AUDITED_VERSION_CODE; " +
-                    "installing best-effort (per-hook degradation applies)"
-            )
-        }
+        log.info("host versionCode=$versionCode (no version gating: targets resolve per launch)")
+
+        // 版本基线：本版本上"上次装上了哪些 feature"。只用于把日志里的丢失和
+        // "这个版本本来就没这功能"分开，不做任何安装门禁。
+        val baseline = HostBaseline(
+            file = runCatching {
+                File(param.applicationInfo.dataDir, "cache/${HostBaseline.FILE_NAME}")
+            }.getOrNull(),
+            log = log
+        )
+        log.info("host ${baseline.describe(versionCode)}")
 
         val resolver = ClassResolver(param.classLoader, log)
         val audit = runCatching {
@@ -143,7 +143,8 @@ class KugouModule : XposedModule() {
             log = log,
             auditHits = audit,
             disabledIds = flags.list(Flags.HOOKS_OFF),
-            symbolsPending = cachedSymbols == null && scanEnabled
+            symbolsPending = cachedSymbols == null && scanEnabled,
+            expectedFeatures = baseline.expectedFor(versionCode)
         )
         hookManager = hm
 
@@ -153,10 +154,9 @@ class KugouModule : XposedModule() {
             log = log,
             flags = flags,
             hostVersionCode = versionCode,
-            isAuditedVersion = isAudited,
             symbols = symbols
         )
-        FeatureRegistry.installAll(context)
+        FeatureRegistry.installAll(context, baseline)
         log.info("install summary: ${hm.summary()}")
 
         if (cachedSymbols == null && scanEnabled) {

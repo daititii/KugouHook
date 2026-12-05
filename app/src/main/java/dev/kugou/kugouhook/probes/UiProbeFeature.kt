@@ -63,7 +63,7 @@ class UiProbeFeature : Feature {
             installDialogFragmentShow(ctx)
         }
 
-        val includeAuditedMarkers = broad && ctx.isAuditedVersion
+        val includeAuditedMarkers = broad
         if (includeAuditedMarkers || idFilters.isNotEmpty()) {
             installInflateProbe(ctx, idFilters, includeAuditedMarkers)
         }
@@ -197,7 +197,7 @@ class UiProbeFeature : Feature {
             val id = view?.id ?: View.NO_ID
             val matched = view != null && containsId(idFilters, id)
             val result = chain.proceed()
-            if (matched && view != null) {
+            if (view != null && matched) {
                 runCatching {
                     val n = visibilityHits.incrementAndGet()
                     if (n <= MAX_FILTER_LOGS || n % LOG_EVERY == 0) {

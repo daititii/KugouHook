@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import dev.kugou.kugouhook.targets.KugouTargets
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -37,14 +36,7 @@ class SidebarWebPromoFeature : Feature {
         val hookId = "web.sidebarPromo"
         val fragmentClass = ctx.resolver.findClass(KugouTargets.SidebarWeb.FRAGMENT)
         if (fragmentClass == null) {
-            if (ctx.profile == HostProfile.V20649) {
-                ctx.log.info(
-                    "${KugouTargets.SidebarWeb.FRAGMENT} not present on ${ctx.hostVersionCode} " +
-                        "(new in 20.8.8)"
-                )
-            } else {
-                ctx.hooks.reportLoss(hookId, "${KugouTargets.SidebarWeb.FRAGMENT} not found")
-            }
+            ctx.hooks.reportLoss(hookId, "${KugouTargets.SidebarWeb.FRAGMENT} not found")
             return
         }
 

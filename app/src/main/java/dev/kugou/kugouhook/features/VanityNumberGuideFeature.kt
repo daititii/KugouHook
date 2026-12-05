@@ -2,7 +2,6 @@ package dev.kugou.kugouhook.features
 
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import dev.kugou.kugouhook.targets.KugouTargets
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,16 +39,10 @@ class VanityNumberGuideFeature : Feature {
     override fun install(ctx: FeatureContext) {
         val viewClass = ctx.resolver.findClass(KugouTargets.VanityGuide.VIEW)
         if (viewClass == null) {
-            if (ctx.profile == HostProfile.V20649) {
-                ctx.log.info(
-                    "${KugouTargets.VanityGuide.VIEW} not present on ${ctx.hostVersionCode} (new in 20.8.8)"
-                )
-            } else {
-                ctx.hooks.reportLoss(
-                    "vanity.ui.guideIcon",
-                    "${KugouTargets.VanityGuide.VIEW} not found"
-                )
-            }
+            ctx.hooks.reportLoss(
+                "vanity.ui.guideIcon",
+                "${KugouTargets.VanityGuide.VIEW} not found"
+            )
             return
         }
 

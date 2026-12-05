@@ -10,26 +10,11 @@ package dev.kugou.kugouhook.targets
 object KugouTargets {
     const val TARGET_PACKAGE = "com.kugou.android"
 
-    /** 已完成适配与实测验证的目标基准版本（酷狗 20.6.4 / 20.8.8）。 */
-    const val AUDITED_VERSION_CODE = 20649L
-
-    /** 20.8.8：发奖协议从 `we5.i#k(15 参)` 变成 `pk5.i#m(16 参)`，20.9.2 起再次改名。 */
-    const val VERSION_20889 = 20889L
-
-    /** 20.9.2：发奖协议挪到 `xj5.i`，资格查询从 3 参变 4 参。 */
-    const val VERSION_20929 = 20929L
-
-    /**
-     * 已实机验证过的宿主版本 → 展示名。
-     *
-     * 只决定日志里打哪一行，以及 [dev.kugou.kugouhook.runtime.HostProfile] 的档位标签。
-     * **不参与任何 hook 选择**：符号一律由 DexKit 按语义锚点定位，
-     * 这张表漏了新版本最多是日志显示 `unknown`，功能照常。
+    /*
+     * 这里**没有**版本号表，以前有过 —— 每次宿主升级都要回来加一行，加了也不改变任何行为，
+     * 只是让日志里多打一个版本名。删掉之后新版本直接跑：符号一律由 DexKit 按语义锚点定位，
+     * 「某个 hook 点是不是这个版本才有」由运行期基线（HostBaseline）自学习，不需要人预先知道。
      */
-    val SUPPORTED_HOSTS: Map<Long, String> = mapOf(
-        VERSION_20889 to "20.8.8",
-        VERSION_20929 to "20.9.2"
-    )
 
     object FeedAd {
         const val COW_LIST = "java.util.concurrent.CopyOnWriteArrayList"
@@ -115,8 +100,14 @@ object KugouTargets {
 
     /** 广告位登记表（供 [SlotProbeFeature] 对照使用）。 */
     object AdSlots {
-        const val REGISTRY_V20649 = "q8.d"
-        const val REGISTRY_V20889 = "ba.d"
+        /**
+         * 登记表类名的历史候选，按"新 → 旧"排列，探针逐个试到能解析为止。
+         *
+         * 类名是混淆的、逐版本变，但这是**探针专用**：试不出来只是这个探针不出数。
+         * 之所以不按版本号选，是因为按版本号选意味着每来一个新宿主版本都要回来改一次代码——
+         * 而那正是这个项目想摆脱的维护方式。真到了需要加候选的那天，加一行就够。
+         */
+        val REGISTRY_CANDIDATES: List<String> = listOf("ba.d", "q8.d")
     }
 
     /** 歌手页顶部轮播推广数据结构。 */

@@ -3,7 +3,6 @@ package dev.kugou.kugouhook.features
 import android.view.View
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -30,11 +29,7 @@ class PlayerCtrlTextEntryFeature : Feature {
         val hookId = "vip.ui.playerCtrlTextEntry"
         val hostViewCls = ctx.resolver.findClass(CTRL_TEXT_ENTRY_HOST_VIEW)
         if (hostViewCls == null) {
-            if (ctx.profile == HostProfile.V20649) {
-                ctx.log.info("$CTRL_TEXT_ENTRY_HOST_VIEW not present on ${ctx.hostVersionCode} (new in 20.8.8)")
-            } else {
-                ctx.hooks.reportLoss(hookId, "$CTRL_TEXT_ENTRY_HOST_VIEW not found")
-            }
+            ctx.hooks.reportLoss(hookId, "$CTRL_TEXT_ENTRY_HOST_VIEW not found")
             return
         }
 

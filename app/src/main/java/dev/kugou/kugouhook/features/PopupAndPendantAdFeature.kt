@@ -2,7 +2,6 @@ package dev.kugou.kugouhook.features
 
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
@@ -99,11 +98,7 @@ class PopupAndPendantAdFeature : Feature {
         val hookId = "ad.pendant.playerWidgetLoad"
         val utilsCls = ctx.resolver.findClass(PLAYER_FREE_MODE_UTILS)
         if (utilsCls == null) {
-            if (ctx.profile == HostProfile.V20649) {
-                ctx.log.info("$PLAYER_FREE_MODE_UTILS not present on ${ctx.hostVersionCode}")
-            } else {
-                ctx.hooks.reportLoss(hookId, "$PLAYER_FREE_MODE_UTILS not found")
-            }
+            ctx.hooks.reportLoss(hookId, "$PLAYER_FREE_MODE_UTILS not found")
             return
         }
         val loadMethod = utilsCls.declaredMethods.firstOrNull { m ->

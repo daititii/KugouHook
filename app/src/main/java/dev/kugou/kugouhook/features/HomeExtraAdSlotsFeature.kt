@@ -2,7 +2,6 @@ package dev.kugou.kugouhook.features
 
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,11 +30,7 @@ class HomeExtraAdSlotsFeature : Feature {
         val hookId = "ad.home.kingkong"
         val update = ctx.symbols.homeKingKongUpdateMethod?.resolve(ctx.resolver)
         if (update == null) {
-            if (ctx.profile == HostProfile.V20649) {
-                ctx.log.info("home_kingkong not present on ${ctx.hostVersionCode} (new in 20.8.8)")
-            } else {
-                ctx.hooks.reportLoss(hookId, "homeKingKongUpdateMethod not resolved (${ctx.symbols.summary()})")
-            }
+            ctx.hooks.reportLoss(hookId, "homeKingKongUpdateMethod not resolved (${ctx.symbols.summary()})")
             return
         }
 

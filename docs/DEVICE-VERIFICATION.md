@@ -1481,3 +1481,138 @@ h5_task 卡片只有 1800 秒，排在 `ImportPlaylist`(86400) 与阶梯任务(6
 
 h5_task 的秒数上限。20.6.4 试到 36000 都通过，今天该任务已用满，需次日重置后
 用 `reward.forceTask=RecommendationFreeDialog` + `reward.forceSeconds=<n>` 继续往上探。
+
+## 拆除版本门禁 + 宿主基线自学习（2026-12-05，20.9.2 / 20929）
+
+动机：前三次宿主升级（20649 → 20889 → 20929）每次都要回来改 `AUDITED_VERSION_CODE`、
+往 `SUPPORTED_HOSTS` 加一行、再判断"某个功能是不是这个版本才有"。这些改动**不改变任何
+安装行为**，只影响日志打哪一行，却是每次升级的固定开销。这一轮把它整套删掉，换成运行期
+自学习的宿主基线。
+
+代码改动：删除 `KugouTargets.AUDITED_VERSION_CODE` / `VERSION_20889` / `VERSION_20929` /
+`SUPPORTED_HOSTS`、`runtime.HostProfile` 枚举、`FeatureContext.profile` / `profileLabel` /
+`isAuditedVersion`、`Feature.requiresAuditedVersion` 门禁，以及 7 个 Feature 里的
+`if (ctx.profile == HostProfile.V20649)` 分支。新增 `runtime/HostBaseline.kt`。
+
+设备与宿主同前（`1b862d7c` / 小米 23117RK66C / Android 16 / 酷狗 20.9.2 `20929`），
+模块 v0.1.7 Debug，flags `reward.autoClaim=1`，`dexkit.scan=1`，`ui.probe` / `reward.probe` /
+`ad.probe.slots` 全为默认 0。
+
+### 正常路径
+
+首次启动（基线文件不存在）：
+
+```
+host versionCode=20929 (no version gating: targets resolve per launch)
+host baseline=empty (first run)
+host baseline updated (baseline=20929 28 features): features=28/28 enabled (disabled=4)
+install summary: hooks installed=81 skipped=0
+```
+
+冷启动前 `rm` 掉 `kugouhook.log`，第二次启动（基线已落盘）：
+
+```
+host baseline=20929 28 features
+host baseline updated (baseline=20929 28 features): features=28/28 enabled (disabled=4)
+install summary: hooks installed=81 skipped=0
+```
+
+没有任何 `REGRESSION`、`skip hook`、`lost`，`logcat -b crash` 为空。
+`disabled=4` 是四个探针（`ui.probe` / `reward.probe` / `browse-probe` / `slot-probe`）按
+默认关闭，不计入基线。
+
+### 强制回归：把目标类名改成不存在的
+
+把 `KugouTargets.SidebarWeb.FRAGMENT` 临时改成
+`com.kugou.android.app.player.musicpage.slide.__AbsentProbe__`，重编安装后连续冷启动两次，
+两次输出一致：
+
+```
+host baseline=20929 28 features
+skip hook web.sidebarPromo: com.kugou.android.app.player.musicpage.slide.__AbsentProbe__ not found
+feature sidebar-web-promo: no hooks on host 20929
+REGRESSION: feature sidebar-web-promo installed no hooks on host 20929 (it worked before on this build)
+host baseline updated (baseline=20929 28 features): features=27/28 enabled (disabled=4)
+install summary: hooks installed=79 skipped=1 lost=[web.sidebarPromo]
+```
+
+**第二次仍然报**，这是刻意的：同一个 versionCode 就是同一份 APK，能装变不能装就是回归，
+不能报一次就从基线里抹掉。中间版本曾把失败项从基线里删掉，导致只在首轮告警一次，已改回
+只增不减。
+
+### 静默路径：把 feature 从基线里拿掉
+
+手工把 `sidebar-web-promo` 从基线文件里删掉再启动，同一条丢失降级成 INFO：
+
+```
+host baseline=20929 27 features
+skip hook web.sidebarPromo: ... not found (feature sidebar-web-promo absent on this host)
+feature sidebar-web-promo: no hooks on host 20929
+（无 REGRESSION）
+install summary: hooks installed=79 skipped=1 lost=[web.sidebarPromo]
+```
+
+即外部用户停在老宿主版本上时，看到的是 INFO 而不是一屏 WARN。
+
+### 恢复原始目标后的干净启动
+
+撤回 `SidebarWeb.FRAGMENT`、重编安装：
+
+```
+host baseline=20929 28 features
+host baseline updated (baseline=20929 28 features): features=28/28 enabled (disabled=4)
+install summary: hooks installed=81 skipped=0
+```
+
+### 顺带确认：符号缓存是自校验的
+
+测试过程中把 `kugouhook.symbols.json` 里 `homeKingKongUpdateMethod.methodName` 改成
+`zzBROKENzz`，期望制造一次丢失，实际观察到缓存被拒：
+
+```
+[WARN] symbol cache validation failed, rescan required
+install summary: hooks installed=43 skipped=0 deferred=30 (symbol scan pending)
+symbol scan finished: source=dexkit resolved=40/40 scanMs=3806; restarting host once
+（自动重启后）symbols: source=cache resolved=40/40 scanMs=3806
+install summary: hooks installed=81 skipped=0
+```
+
+`ResolvedSymbols.validateCache` 会逐个方法重新解析，改坏单个符号不会半信半疑地复用缓存，
+而是重新扫描并自动重启补装。所以"改坏缓存"这条路造不出丢失，改用改源码的方式做上面的回归测试。
+
+### 免费听功能未受影响
+
+同一次启动的日志里：
+
+```
+auto claim enabled (need-based): top up when remaining < 900s (cooldown 180s), amount = task's own quota
+auto claim targets [host 20929]: qualification=xj5.i#s submit=xj5.i#m(16)
+hook installed: reward.autoClaim.qualification -> xj5.i#s
+auto claim: qualification left=206923s used=2/10 canShow=1 area=02 steps=[1800, 1200, ...] candidates=50 top=ImportPlaylist(1/86400s),pushtips(5/6000s),playPagePendant(5/6000s)
+```
+
+### 与升级相关的剩余维护面
+
+拆除上面这套之后，**每升一个宿主版本还需要做的事**只剩两类，都可以用日志定位：
+
+1. 符号锚点失效——`symbols resolved=N/40` 掉下来，或 `symbols: ... errors=[...]`，
+   需要按语义锚点去新 APK 上重找。
+2. 协议签名漂移——`reward.autoClaim.qualification` / `submit` 解析不到，或调用时抛
+   `Wrong number of arguments`。参数一律按**类型**填（`buildQualificationArgs` / 后 6 位
+   端点锚定），所以"中间插一个参数"这种漂移不会断，只有类型整体变化才会。
+
+剩下的位置化谓词（`parameterCount == N` + `parameterTypes[i] == X`，约 20 处）仍是脆弱点：
+宿主插一个参数就会全部匹配失败。这类谓词在 `findUniqueMethod` 里要求唯一命中，改宽了会
+误命中，所以没有一刀切地放宽，留待按需处理。
+### 未覆盖
+
+设备上只有 20.9.2 一份宿主，20.6.4 / 20.8.8 未回退复测。这两版上原本走 `HostProfile.V20649`
+分支的 5 个 Feature（`vanity-number-guide`、`mine-free-listen-card`、`sidebar-web-promo`、
+`home-extra-ad-slots`、`popup-and-pendant-ads` 的播放器挂件部分）在那两版上本来就装不上，
+现在会先按 WARN 报一次、落基线后转 INFO —— 逻辑上是"老版本第一次启动会多几条 WARN"，
+不影响功能。真回到老版本时确认一下这一行即可：
+
+```
+host baseline=empty (first run)
+REGRESSION: feature ... installed no hooks on host <老版本号>
+```

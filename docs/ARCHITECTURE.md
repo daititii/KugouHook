@@ -68,28 +68,53 @@ app/src/main/java/dev/kugou/kugouhook/
 
 1. **进程门禁**。酷狗有多个进程（`com.kugou.android`、`.support`、`.message`），
    只有主进程名等于包名时才继续。往子进程里注 hook 除了白耗内存没有任何收益。
-2. **开日志**。先于版本检查打开 `cache/kugouhook.log` —— 否则版本判断本身出问题时，
+2. **开日志**。先于任何可能失败的判断打开 `cache/kugouhook.log` —— 否则后面出问题时，
    连"为什么没生效"都查不到。
-3. **读版本号**。读出来**只作参考、不作硬门禁**，见下节。
+3. **读版本号**。读出来只写进日志、以及基线文件的键，**不参与任何安装判断**，见「没有版本门禁」。
 4. **只读符号缓存**（不扫描）。缓存未命中时把依赖符号的规则记为 `deferred`，
    扫描交给后台线程，扫完自动重启一次，见「扫描不在启动路径上」。
-5. **委托 `FeatureRegistry.installAll`**。按注册顺序创建每轮会话的 `Feature` 实例并逐条隔离安装，
-   `requiresAuditedVersion = true` 的 UI 控件类规则仅在匹配 `AUDITED_VERSION_CODE` 时安装；最后打一行 `install summary`。
+5. **委托 `FeatureRegistry.installAll`**。按注册顺序创建每轮会话的 `Feature` 实例并逐条隔离安装；
+   装完用 `HostBaseline` 对账（见「宿主基线」），最后打一行 `install summary`。
 
 在 `onHotReloading` 中，`hookManager?.unhookAll()` 会先按逆序执行所有已注册的 `onTeardown` 清理（如停止 `AutoClaimFeature` 看门狗线程、清空 `ViewVisibilityGuard`），再将每个句柄的 `Activation` 标记置为失效并调用框架 `unhook()`，最后 `log.close()` 刷盘关闭文件流。
 
-### 版本门禁是"建议性"的，不是"必须匹配"
+### 没有版本门禁，也没有版本表
 
-这点和很多模块的直觉相反，是有意的：
+这个项目**刻意不知道"自己支持哪些宿主版本"**。早先有过 `AUDITED_VERSION_CODE` /
+`SUPPORTED_HOSTS` / `HostProfile` 三件套：每来一个新版本，得回来加一行数字、加一个枚举值，
+再回各 Feature 里补"这个功能是新版才有的"判断。那是纯维护负担 —— 加行不改变任何行为，
+判断写错了还会把真回归静音。
 
-- 酷狗的类名逐版本漂移，**但漂移是逐条的**。推荐流适配器改了，不代表开屏监听器也改了。
-- 如果做成 fail-closed（版本号不认识就一条都不装），宿主一次小更新就会让**全部功能归零**，
-  用户看到的是"模块突然完全没用"，而实际上大部分规则还是好的。
-- 所以这里是 fail-open + 逐条降级：装上一条算一条，装不上的进 `lost` 列表写日志。
-  版本号不匹配时只打一行 WARN，提示"这个版本没审过，结果可能不全"。
+现在：
 
-代价是：新版本上可能出现"部分生效"的模糊状态。这个代价用 `install summary` 一行来兜 ——
-它精确告诉你丢了哪条。
+- 目标符号一律运行期解析（DexKit 语义锚点 + 结构兜底），代码里没有任何按版本号的分支；
+- fail-open + 逐条降级：装上一条算一条，装不上的进 `lost` 列表；
+- "某个 hook 点在这个宿主上本来就该没有"由**宿主基线**自学习，不需要人事先知道。
+
+代价仍是"新版本上可能部分生效"的模糊状态，用 `install summary` 与 `REGRESSION:` 两行兜住。
+
+### 宿主基线：自学习的"这个版本本来就该有什么"
+
+文件 `cache/kugouhook.host-baseline.json`，形如 `{"20929":["feed-ad","splash-ad",...]}`，
+每个 versionCode 一档，最多留 4 档（旧档被挤掉时退回"首次见到"的处理方式，不会误报）。
+
+| 情况 | 判定 |
+|---|---|
+| 基线里有、本轮一条 hook 都没装上 | `WARN REGRESSION: feature X installed no hooks on host N`，**每轮都报** |
+| 基线里没有 | `INFO skip hook ... (feature X absent on this host)`，不吵 |
+| 首次见到该 versionCode | 用最近一个已知版本的基线当预测（可能多报一条），下一轮自动收敛 |
+
+三条规则撑起它：
+
+1. **只增不减**。同一个 versionCode 就是同一份 APK：以前装得上、现在装不上就是回归，
+   不能报一次就从基线里抹掉、下一轮装作没事。
+2. **新 versionCode 从零起算**。宿主真把某个功能删了，会伴随一次版本号变化；
+   新档从本轮实际结果重建，所以只报一次。
+3. **符号未就绪的那一轮不落盘**。首启全体装不上，这时候写基线会把"暂时没装上"记成
+   "本来就该没有"，之后真破了反而静音。
+
+它**只影响日志严重级别**：`HookManager` 拿到的 `expectedFeatures` 只决定某条 `skip hook`
+打 INFO 还是 WARN，不参与任何安装判断。
 
 ### 审计开关
 
@@ -109,6 +134,7 @@ app/src/main/java/dev/kugou/kugouhook/
 | `onTeardown` 资源清理注册表 | 随 `unhookAll()` 逆序关闭守护线程（`AutoClaimFeature`）与共享视图缓存 |
 | `skipped` 记账 | 目标解析不到或安装抛异常的站点逐条记下，由 `summary()` 汇总成 `lost=[...]` |
 | `deferred` 记账 | 首启无符号缓存时，依赖符号的站点单独记，不计入 `lost`；`summary()` 打成 `deferred=N (symbol scan pending)` |
+| `expectedFeatures` 分级 | 由宿主基线提供；不在基线里的 feature 解析不到目标时打 INFO 而不是 WARN，免得老版本用户看到一屏"丢了" |
 | `summary()` 一行摘要 | 宿主升级后不用重新静态审计整个目标集，看这一行就知道退化在哪 |
 | `auditHit()` | 证明 hook 真的在链路上被调用了 |
 | `requireVoid` 守卫 | no-op 型 hook 靠"不 proceed"实现拦截；若目标非 void，框架会把 null 当返回值塞回宿主，表现为 NPE / ClassCastException |
@@ -226,10 +252,9 @@ native 扫描跟着冻住，直到进程解冻才继续（那次 `install summar
 
 三条约束决定了它的写法：
 
-1. **跨版本靠结构，不靠控件 ID。** 20.6.4 走已审计的精确符号；20.8.8 上同一批规则改由
-   「唯一签名 / 全 DEX 唯一字符串 / 稳定字段类型」解析，只把资源 ID 与确认改名的类方法收进
-   `KugouTargets.V20889`。两条路径都在 `isAuditedVersion` 处分开，20.6.4 的行为不受影响。
-   实测：20.8.8 上 `resolved=14/14`、`installed=52 skipped=3`（3 条是调试探针）。
+1. **跨版本靠结构，不靠控件 ID。** 全部规则统一走「唯一签名 / 全 DEX 唯一字符串 / 稳定字段类型」
+   解析，代码里没有按版本号分叉的两套目标。实测：20.9.2 上 `resolved=40/40`、
+   `installed=81 skipped=0`。
 2. **拦的是"呈现"，不是"能力"。** 自动购买弹窗只在它即将弹出时短路，
    试听计时、播放状态、会员权限一律不碰。用户仍然只能按原有权限听歌。
 3. **共享容器不能整体隐藏。** 搜索历史那次事故就是教训：`uo_` 同时承载历史、
@@ -507,6 +532,11 @@ k0#o1(KGMusicWrapper)
 
 所以拿旧版本的位表去当前宿主上对照会漏项。下面这张表以 20.8.8 为基线，20.6.4 特有的
 `mine_page_under_tab_banner` 单列在最后并标注。
+
+类名是混淆的、逐版本变，但 `SlotProbeFeature` **不按版本号挑类**：它按
+`KugouTargets.AdSlots.REGISTRY_CANDIDATES`（新→旧）逐个 `findClass`，试到能解析为止。
+这是探针专用路径，试不出来只是这个探针不出数；真要加候选也只是加一行字符串，
+不用再回代码里写版本判断。
 
 ### 覆盖状态
 

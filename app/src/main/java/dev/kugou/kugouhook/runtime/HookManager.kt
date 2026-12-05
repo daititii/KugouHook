@@ -38,7 +38,16 @@ class HookManager(
      * 首启必然全体解析失败，把它们算成 lost 会让 `install summary` 失去诊断价值，
      * 也会让真机上"宿主是否破了"的判断变成噪声。
      */
-    private val symbolsPending: Boolean = false
+    private val symbolsPending: Boolean = false,
+
+    /**
+     * 这个宿主版本上**预期能装上 hook** 的 feature id（见 [HostBaseline]）。
+     *
+     * 只影响**日志严重级别**，不影响任何安装行为：某个 feature 不在集合里时，
+     * 它解析不到目标就打成 INFO（"这个版本没这功能"），而不是 WARN（"宿主升级破了一半"）。
+     * 为 null 表示毫无先验，此时一律按 WARN 报，宁可吵也不要静音真回归。
+     */
+    private val expectedFeatures: Set<String>? = null
 ) {
 
     private data class HookSite(val id: String, val member: Executable)
@@ -68,6 +77,31 @@ class HookManager(
 
     private val teardowns = mutableListOf<Pair<String, () -> Unit>>()
     private val hitCounts = ConcurrentHashMap<String, Int>()
+
+    /** 本轮装上过至少一个 hook 的 feature id —— 喂给 [HostBaseline] 当下一个版本的基线。 */
+    private val installedByFeature = LinkedHashSet<String>()
+
+    /** 当前正在安装的 feature id，只影响日志归类与基线记账。 */
+    @Volatile
+    private var currentFeature: String? = null
+
+    /**
+     * 标记"接下来这些 hook 属于哪个 feature"。
+     *
+     * 由 [FeatureRegistry] 在调用 [Feature.install] 前后成对使用；
+     * 用来把"解析不到目标"归到一个功能上，从而少打一条 WARN 或者多打一条回归告警。
+     */
+    fun beginFeature(id: String) {
+        currentFeature = id
+    }
+
+    fun endFeature() {
+        currentFeature = null
+    }
+
+    fun installedCount(): Int = synchronized(lock) { installedIds.size }
+
+    fun installedFeatures(): Set<String> = synchronized(lock) { installedByFeature.toSet() }
 
     /** 注册一个在热重载/卸载时执行的资源清理回调（如停止守护线程）。 */
     fun onTeardown(name: String, action: () -> Unit) {
@@ -122,7 +156,14 @@ class HookManager(
         synchronized(lock) {
             skipped += id
         }
-        log.warn("skip hook $id: $reason")
+        // 基线说"这个宿主版本本来就没有这个功能"时降级成 INFO：
+        // 那不是退化，只是宿主没这个入口，没必要让用户以为模块坏了。
+        val feature = currentFeature
+        if (feature != null && expectedFeatures != null && feature !in expectedFeatures) {
+            log.info("skip hook $id: $reason (feature $feature absent on this host)")
+        } else {
+            log.warn("skip hook $id: $reason")
+        }
         return null
     }
 
@@ -211,6 +252,7 @@ class HookManager(
                 } else {
                     registrations[site] = Registration(site, activation, handle)
                     installedIds += id
+                    currentFeature?.let { installedByFeature += it }
                     handle
                 }
             }
@@ -261,10 +303,12 @@ class HookManager(
         synchronized(lock) {
             releasedSites.forEach { registrations.remove(it) }
             installedIds.clear()
+            installedByFeature.clear()
             skipped.clear()
             suppressed.clear()
             deferred.clear()
         }
+        currentFeature = null
         hitCounts.clear()
     }
 

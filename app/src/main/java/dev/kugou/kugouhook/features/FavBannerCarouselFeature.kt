@@ -2,7 +2,6 @@ package dev.kugou.kugouhook.features
 
 import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureContext
-import dev.kugou.kugouhook.runtime.HostProfile
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -48,12 +47,10 @@ class FavBannerCarouselFeature : Feature {
                 }
             }
         } else {
-            if (ctx.profile != HostProfile.V20649) {
-                ctx.hooks.reportLoss(
-                    "vip.ui.favBannerCarousel",
-                    "favBannerCarouselMethod not resolved (${ctx.symbols.summary()})"
-                )
-            }
+            ctx.hooks.reportLoss(
+                "vip.ui.favBannerCarousel",
+                "favBannerCarouselMethod not resolved (${ctx.symbols.summary()})"
+            )
             installLegacyBannerDelegate(ctx)
         }
 
@@ -68,7 +65,7 @@ class FavBannerCarouselFeature : Feature {
                 }
                 false
             }
-        } else if (ctx.profile != HostProfile.V20649) {
+        } else if (ctx.hasSymbols) {
             ctx.hooks.reportLoss(
                 "vip.ui.favAgentCarouselAb",
                 "favAgentAbMethod not resolved (${ctx.symbols.summary()})"

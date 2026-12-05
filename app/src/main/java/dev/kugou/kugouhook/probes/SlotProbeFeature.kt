@@ -4,7 +4,6 @@ import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureCategory
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.runtime.Flags
-import dev.kugou.kugouhook.runtime.HostProfile
 import dev.kugou.kugouhook.targets.KugouTargets
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
@@ -34,15 +33,18 @@ class SlotProbeFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         val hookId = "probe.slots.report"
-        val className = when (ctx.profile) {
-            HostProfile.V20649 -> KugouTargets.AdSlots.REGISTRY_V20649
-            else -> KugouTargets.AdSlots.REGISTRY_V20889
-        }
-        val registry = ctx.resolver.findClass(className)
-        if (registry == null) {
-            ctx.hooks.reportLoss(hookId, "$className not found")
-            return
-        }
+        // 登记表类名是混淆的，逐版本变（20.6.4 是 q8.d，20.8.8 起是 ba.d）。
+        // 这里按候选顺序探测而不是按版本号判断：多一个候选只是多一次 findClass，
+        // 探测失败也只是这个探针自己不出数，不影响任何功能。
+        val (className, registry) = KugouTargets.AdSlots.REGISTRY_CANDIDATES
+            .firstNotNullOfOrNull { name -> ctx.resolver.findClass(name)?.let { name to it } }
+            ?: run {
+                ctx.hooks.reportLoss(
+                    hookId,
+                    "none of ${KugouTargets.AdSlots.REGISTRY_CANDIDATES} found"
+                )
+                return
+            }
 
         // n(String slot, String id, c8.e entity)：static void，前两个参数都是 String
         val report = registry.declaredMethods.firstOrNull { method ->
