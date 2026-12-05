@@ -12,14 +12,13 @@ import dev.kugou.kugouhook.runtime.Feature
 import dev.kugou.kugouhook.runtime.FeatureCategory
 import dev.kugou.kugouhook.runtime.FeatureContext
 import dev.kugou.kugouhook.runtime.Flags
-import dev.kugou.kugouhook.targets.KugouTargets
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * UI 观测探针：记录弹窗、浮层、SurfaceView 与标志性推广容器的创建调用栈，只观测不拦截。
  *
  * 支持两种触发模式（可叠加）：
- * - `ui.probe=1`：全量弹窗/SurfaceView/Window 探针（及 20.6.4 已知推广容器 inflate 探针）；
+ * - `ui.probe=1`：全量弹窗/SurfaceView/Window 探针；
  * - `ui.probe.text=...` / `ui.probe.id=0x...,0x...`：按运行期开关动态过滤 `setText`/`inflate`/`setVisibility`，
  *   无需改代码重编译即可在任意宿主版本抓调用栈。
  */
@@ -34,8 +33,6 @@ class UiProbeFeature : Feature {
     private val surfaceHits = AtomicInteger()
     private val dialogInitHits = AtomicInteger()
     private val dialogFragmentHits = AtomicInteger()
-    private val adCardHits = AtomicInteger()
-    private val playlistPromoHits = AtomicInteger()
     private val inflateIdHits = AtomicInteger()
     private val textHits = AtomicInteger()
     private val visibilityHits = AtomicInteger()
@@ -63,9 +60,8 @@ class UiProbeFeature : Feature {
             installDialogFragmentShow(ctx)
         }
 
-        val includeAuditedMarkers = broad
-        if (includeAuditedMarkers || idFilters.isNotEmpty()) {
-            installInflateProbe(ctx, idFilters, includeAuditedMarkers)
+        if (idFilters.isNotEmpty()) {
+            installInflateProbe(ctx, idFilters)
         }
         if (textFilters.isNotEmpty() || idFilters.isNotEmpty()) {
             installTextProbe(ctx, textFilters, idFilters)
@@ -77,8 +73,7 @@ class UiProbeFeature : Feature {
 
     private fun installInflateProbe(
         ctx: FeatureContext,
-        idFilters: IntArray,
-        includeAuditedMarkers: Boolean
+        idFilters: IntArray
     ) {
         val hookId = "probe.adCard.parse"
         val inflate = runCatching {
@@ -109,31 +104,6 @@ class UiProbeFeature : Feature {
                                 )
                             }
                         }
-                    }
-                }
-                if (!includeAuditedMarkers) return@runCatching
-                val hit = KugouTargets.Probes.AD_CARD_MARKERS.any {
-                    root.findViewById<View>(it) != null
-                }
-                if (hit) {
-                    val n = adCardHits.incrementAndGet()
-                    if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
-                        ctx.log.info(
-                            "probe adCard[$n] layout=0x${layout?.toUInt()?.toString(16)} root=${root.javaClass.name}\n" +
-                                stackOf()
-                        )
-                    }
-                }
-                val promo = KugouTargets.Probes.PLAYLIST_PROMO_MARKERS.any {
-                    root.findViewById<View>(it) != null
-                }
-                if (promo) {
-                    val n = playlistPromoHits.incrementAndGet()
-                    if (n <= MAX_LOGS || n % LOG_EVERY == 0) {
-                        ctx.log.info(
-                            "probe playlistPromo[$n] layout=0x${layout?.toUInt()?.toString(16)} root=${root.javaClass.name}\n" +
-                                stackOf()
-                        )
                     }
                 }
             }

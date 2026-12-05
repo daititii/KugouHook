@@ -65,7 +65,7 @@ class HomeRefreshTipFeature : Feature {
 
     private fun installPullToLoadTipSuppress(ctx: FeatureContext, pullToLoadClass: Class<*>?) {
         val hookId = "ad.home.refreshTip.loadView"
-        // 20.6.4 无 TingRecPullToLoadView，仅在存在时挂钩
+        // 20.6.4 的 TingRecPullToLoadView 尚未拆分出 c(String, boolean)，仅在存在该方法时挂钩
         val target = pullToLoadClass ?: return
         val method = ctx.resolver.findUniqueMethod(target) { m ->
             !Modifier.isStatic(m.modifiers) &&
@@ -75,7 +75,7 @@ class HomeRefreshTipFeature : Feature {
                 m.parameterTypes[1] == Boolean::class.javaPrimitiveType
         }
         if (method == null) {
-            ctx.hooks.reportLoss(hookId, "$PULL_TO_LOAD_CLASS#c(String,boolean) not matched")
+            ctx.log.info("skip optional hook $hookId: $PULL_TO_LOAD_CLASS#c(String,boolean) absent on this host")
             return
         }
         ctx.hooks.install(hookId, method, requireVoid = true) { chain ->

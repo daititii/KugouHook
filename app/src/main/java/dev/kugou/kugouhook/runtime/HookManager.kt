@@ -75,13 +75,13 @@ class HookManager(
     /** 首启无符号缓存而暂缓安装的 id（扫描已排进后台，扫完重启即生效，见 [symbolsPending]）。 */
     private val deferred = mutableListOf<String>()
 
+    /** 基线判定当前宿主本无此功能的 id，与真正的 [skipped] 分开记账，避免混淆 `lost`。 */
+    private val absent = mutableListOf<String>()
+
     private val teardowns = mutableListOf<Pair<String, () -> Unit>>()
     private val hitCounts = ConcurrentHashMap<String, Int>()
 
-    /** 本轮装上过至少一个 hook 的 feature id —— 喂给 [HostBaseline] 当下一个版本的基线。 */
-    private val installedByFeature = LinkedHashSet<String>()
-
-    /** 当前正在安装的 feature id，只影响日志归类与基线记账。 */
+    /** 当前正在安装的 feature id，只影响日志归类。 */
     @Volatile
     private var currentFeature: String? = null
 
@@ -101,7 +101,7 @@ class HookManager(
 
     fun installedCount(): Int = synchronized(lock) { installedIds.size }
 
-    fun installedFeatures(): Set<String> = synchronized(lock) { installedByFeature.toSet() }
+    fun hasSuppressed(): Boolean = synchronized(lock) { suppressed.isNotEmpty() }
 
     /** 注册一个在热重载/卸载时执行的资源清理回调（如停止守护线程）。 */
     fun onTeardown(name: String, action: () -> Unit) {
@@ -117,6 +117,7 @@ class HookManager(
         buildString {
             append("hooks installed=${installedIds.size} skipped=${skipped.size}")
             if (skipped.isNotEmpty()) append(" lost=[${skipped.joinToString(", ")}]")
+            if (absent.isNotEmpty()) append(" absent=${absent.size}")
             if (suppressed.isNotEmpty()) append(" off=[${suppressed.joinToString(", ")}]")
             if (deferred.isNotEmpty()) append(" deferred=${deferred.size} (symbol scan pending)")
         }
@@ -153,15 +154,18 @@ class HookManager(
             log.info("defer hook $id: symbol scan pending")
             return null
         }
-        synchronized(lock) {
-            skipped += id
-        }
         // 基线说"这个宿主版本本来就没有这个功能"时降级成 INFO：
         // 那不是退化，只是宿主没这个入口，没必要让用户以为模块坏了。
         val feature = currentFeature
         if (feature != null && expectedFeatures != null && feature !in expectedFeatures) {
+            synchronized(lock) {
+                absent += id
+            }
             log.info("skip hook $id: $reason (feature $feature absent on this host)")
         } else {
+            synchronized(lock) {
+                skipped += id
+            }
             log.warn("skip hook $id: $reason")
         }
         return null
@@ -252,7 +256,6 @@ class HookManager(
                 } else {
                     registrations[site] = Registration(site, activation, handle)
                     installedIds += id
-                    currentFeature?.let { installedByFeature += it }
                     handle
                 }
             }
@@ -303,8 +306,8 @@ class HookManager(
         synchronized(lock) {
             releasedSites.forEach { registrations.remove(it) }
             installedIds.clear()
-            installedByFeature.clear()
             skipped.clear()
+            absent.clear()
             suppressed.clear()
             deferred.clear()
         }

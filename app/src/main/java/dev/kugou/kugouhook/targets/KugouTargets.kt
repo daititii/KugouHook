@@ -221,15 +221,5 @@ object KugouTargets {
         const val TANGRAM_PARAMS = "com.qq.e.tg.tangram.action.TangramAdActionParams"
         const val GDT_LP_LISTENER = "com.qq.e.comm.plugin.base.ad.c.c"
         const val WEB_CALLBACK = "com.kugou.common.web.IKugouBaseWebCallback"
-
-        val AD_CARD_MARKERS = intArrayOf(
-            0x7f0acb5a, // giw0 标题栏
-            0x7f0acb5b, // giw1 图片区
-            0x7f0acb60, // giz0 关闭按钮
-        )
-        val PLAYLIST_PROMO_MARKERS = intArrayOf(
-            0x7f0a0123, // b9s 歌单头部推广条
-            0x7f0a634d, // tm1 会员歌曲提示条
-        )
     }
 }

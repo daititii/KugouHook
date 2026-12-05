@@ -36,28 +36,26 @@ class SlotProbeFeature : Feature {
         // 登记表类名是混淆的，逐版本变（20.6.4 是 q8.d，20.8.8 起是 ba.d）。
         // 这里按候选顺序探测而不是按版本号判断：多一个候选只是多一次 findClass，
         // 探测失败也只是这个探针自己不出数，不影响任何功能。
-        val (className, registry) = KugouTargets.AdSlots.REGISTRY_CANDIDATES
-            .firstNotNullOfOrNull { name -> ctx.resolver.findClass(name)?.let { name to it } }
+        val (className, report) = KugouTargets.AdSlots.REGISTRY_CANDIDATES
+            .firstNotNullOfOrNull { name ->
+                val cls = ctx.resolver.findClass(name) ?: return@firstNotNullOfOrNull null
+                // n(String slot, String id, c8.e entity)：static void，前两个参数都是 String
+                val method = cls.declaredMethods.firstOrNull { m ->
+                    Modifier.isStatic(m.modifiers) &&
+                        m.returnType == java.lang.Void.TYPE &&
+                        m.parameterCount == 3 &&
+                        m.parameterTypes[0] == String::class.java &&
+                        m.parameterTypes[1] == String::class.java
+                } ?: return@firstNotNullOfOrNull null
+                name to method
+            }
             ?: run {
                 ctx.hooks.reportLoss(
                     hookId,
-                    "none of ${KugouTargets.AdSlots.REGISTRY_CANDIDATES} found"
+                    "no candidate in ${KugouTargets.AdSlots.REGISTRY_CANDIDATES} matched #n(String,String,?)"
                 )
                 return
             }
-
-        // n(String slot, String id, c8.e entity)：static void，前两个参数都是 String
-        val report = registry.declaredMethods.firstOrNull { method ->
-            Modifier.isStatic(method.modifiers) &&
-                method.returnType == java.lang.Void.TYPE &&
-                method.parameterCount == 3 &&
-                method.parameterTypes[0] == String::class.java &&
-                method.parameterTypes[1] == String::class.java
-        }
-        if (report == null) {
-            ctx.hooks.reportLoss(hookId, "$className#n(String,String,?) not found")
-            return
-        }
 
         val counts = ConcurrentHashMap<String, Int>()
         ctx.log.info("slot probe enabled: tracing $className#${report.name} (广告位实际出没)")

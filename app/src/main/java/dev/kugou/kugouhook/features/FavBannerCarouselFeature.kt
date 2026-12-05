@@ -30,7 +30,7 @@ class FavBannerCarouselFeature : Feature {
 
     override fun install(ctx: FeatureContext) {
         val carouselMethod = ctx.symbols.favBannerCarouselMethod?.resolve(ctx.resolver)
-        if (carouselMethod != null) {
+        val legacyHandled = if (carouselMethod != null) {
             ctx.hooks.install("vip.ui.favBannerCarousel", carouselMethod, requireVoid = true) { chain ->
                 val entries = chain.args.getOrNull(0) as? List<*>
                 if (!entries.isNullOrEmpty()) {
@@ -46,12 +46,16 @@ class FavBannerCarouselFeature : Feature {
                     chain.proceed()
                 }
             }
+            false
         } else {
-            ctx.hooks.reportLoss(
-                "vip.ui.favBannerCarousel",
-                "favBannerCarouselMethod not resolved (${ctx.symbols.summary()})"
-            )
-            installLegacyBannerDelegate(ctx)
+            val handled = installLegacyBannerDelegate(ctx)
+            if (!handled) {
+                ctx.hooks.reportLoss(
+                    "vip.ui.favBannerCarousel",
+                    "favBannerCarouselMethod not resolved (${ctx.symbols.summary()})"
+                )
+            }
+            handled
         }
 
         val agentAbMethod = ctx.symbols.favAgentAbMethod?.resolve(ctx.resolver)
@@ -65,7 +69,7 @@ class FavBannerCarouselFeature : Feature {
                 }
                 false
             }
-        } else if (ctx.hasSymbols) {
+        } else if (ctx.hasSymbols && !legacyHandled) {
             ctx.hooks.reportLoss(
                 "vip.ui.favAgentCarouselAb",
                 "favAgentAbMethod not resolved (${ctx.symbols.summary()})"
@@ -73,13 +77,9 @@ class FavBannerCarouselFeature : Feature {
         }
     }
 
-    private fun installLegacyBannerDelegate(ctx: FeatureContext) {
+    private fun installLegacyBannerDelegate(ctx: FeatureContext): Boolean {
         val hookId = "vip.ui.favBannerSetupLegacy"
-        val setup = ctx.symbols.favBannerSetupMethod?.resolve(ctx.resolver)
-        if (setup == null) {
-            ctx.hooks.reportLoss(hookId, "favBannerSetupMethod not resolved (${ctx.symbols.summary()})")
-            return
-        }
+        val setup = ctx.symbols.favBannerSetupMethod?.resolve(ctx.resolver) ?: return false
         ctx.hooks.install(hookId, setup, requireVoid = true) {
             if (seenLegacy.compareAndSet(false, true)) {
                 ctx.log.info(
@@ -89,5 +89,6 @@ class FavBannerCarouselFeature : Feature {
             }
             null
         }
+        return true
     }
 }

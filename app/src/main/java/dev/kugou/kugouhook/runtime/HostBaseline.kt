@@ -41,6 +41,7 @@ class HostBaseline(private val file: File?, private val log: ModuleLog) {
      * 那时候既不能说"丢了"，也不能说"没有"。
      */
     fun expectedFor(versionCode: Long): Set<String>? {
+        if (versionCode <= 0L) return null
         entries[versionCode]?.let { return it.toSet() }
         val newest = entries.keys.maxOrNull() ?: return null
         return entries[newest]?.toSet()
@@ -57,7 +58,7 @@ class HostBaseline(private val file: File?, private val log: ModuleLog) {
      * 基线从这一轮的实际结果重新起算，所以只会报一次，下一轮自动收敛。
      */
     fun record(versionCode: Long, installed: Set<String>) {
-        if (file == null) return
+        if (file == null || versionCode <= 0L) return
         val merged = LinkedHashSet<String>(entries[versionCode].orEmpty())
         merged += installed
         entries[versionCode] = merged
@@ -68,6 +69,7 @@ class HostBaseline(private val file: File?, private val log: ModuleLog) {
     }
 
     fun describe(versionCode: Long): String {
+        if (versionCode <= 0L) return "baseline=unavailable (invalid versionCode)"
         val same = entries[versionCode]
         if (same != null) return "baseline=$versionCode ${same.size} features"
         val newest = entries.keys.maxOrNull()

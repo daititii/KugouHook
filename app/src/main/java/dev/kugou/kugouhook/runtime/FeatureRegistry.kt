@@ -128,6 +128,11 @@ object FeatureRegistry {
             return
         }
 
+        if (ctx.flags.list(Flags.HOOKS_OFF).isNotEmpty() || ctx.hooks.hasSuppressed()) {
+            ctx.log.info("host baseline not updated (hooks.off active): ${baseline.describe(ctx.hostVersionCode)}")
+            return
+        }
+
         if (expected != null) {
             for (id in (expected intersect enabled) - installed) {
                 ctx.log.warn(
