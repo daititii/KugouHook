@@ -47,24 +47,53 @@ class RewardProbeFeature : Feature {
                     if (tasks is Iterable<*>) {
                         // 整表逐条打印会一次刷几十行（实测一次 qualification 66 行），
                         // 而绝大多数时候只关心两件事：有多少条、哪些额度大。
-                        // 所以这里只打「秒数明显高于常规 1800 的任务」+ 一行汇总，
-                        // 想全量看时把 `reward.probeFull=1` 打开。
+                        // 所以完整字段 dump 只给「大额任务」和 `reward.probeFull=1`；
+                        // 普通任务只在**可领**时打一行紧凑格式。
+                        //
+                        // 两条铁律，来自 2026-11-30 的误判（DEVICE-VERIFICATION「一个必须记下的失误」）：
+                        // 1. **可领任务不受任何截断**。当年就是因为只打前 20 条，可领的排在
+                        //    34/48/49/50/51 位，日志里看不见，直接误判成「没有可领任务」。
+                        //    后来一次日志瘦身又把 `i < MAX_TASKS` 加了回来——同一个坑第三次，
+                        //    现在条件里不允许再出现任何下标上限。
+                        // 2. **汇总行必须带真实数量**。哪怕只看汇总行，也不允许得出
+                        //    「没有可领任务」的结论；`open=` 就是干这个用的。
+                        //
+                        // 「可领」= 卡片可点性：`total_number == 0` 是**不限次数**
+                        // （实测 pushtips 全天 0/0 一直可领），不是「没次数」。
+                        // 注意这只是显示状态，反方向（不可点≠领不了）同样成立，
+                        // 判定真正的领取权限只认服务端 `canShow` 与频控字段。
                         val full = ctx.flags.enabled(Flags.REWARD_PROBE_FULL)
                         val notable = ArrayList<String>()
-                        tasks.forEachIndexed { i, t ->
+                        var total = 0
+                        var openCount = 0
+                        var unlimitedCount = 0
+                        tasks.forEach { t ->
+                            val i = total++
+                            val id = (invokeGetter(t, "getTask_id") as? String).orEmpty()
                             val seconds = (invokeGetter(t, "getSeconds") as? Int) ?: 0
                             val totalNum = (invokeGetter(t, "getTotal_number") as? Int) ?: 0
                             val usedTimes = (invokeGetter(t, "getUsed_times") as? Int) ?: 0
-                            val claimable = totalNum > 0 && usedTimes < totalNum
-                            if (full || seconds > NOTABLE_SECONDS || (claimable && i < MAX_TASKS)) {
-                                ctx.log.info("probe reward.task[$i] ${dumpFields(t, null)}")
+                            val taskType = (invokeGetter(t, "getTask_type") as? Int) ?: 1
+                            val open = totalNum == 0 || usedTimes < totalNum
+                            if (open) {
+                                openCount++
+                                if (totalNum == 0) unlimitedCount++
                             }
                             if (seconds > NOTABLE_SECONDS) {
-                                notable += "${invokeGetter(t, "getTask_id")}=${seconds}s"
+                                notable += "$id=${seconds}s"
+                            }
+                            if (full || seconds > NOTABLE_SECONDS) {
+                                ctx.log.info("probe reward.task[$i] ${dumpFields(t, null)}")
+                            } else if (open) {
+                                ctx.log.info(
+                                    "probe reward.open[$i] id=$id type=$taskType " +
+                                        "seconds=${seconds}s total=$totalNum used=$usedTimes"
+                                )
                             }
                         }
                         ctx.log.info(
-                            "probe reward.task count=${tasks.count()} " +
+                            "probe reward.task count=$total open=$openCount " +
+                                "unlimited=$unlimitedCount " +
                                 "notable=${notable.take(MAX_NOTABLE).joinToString(",")}"
                         )
                     }
