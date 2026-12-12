@@ -1653,3 +1653,61 @@ REGRESSION: feature ... installed no hooks on host <老版本号>
   - 「我的」：无 banner、无任务中心入口、无免费听卡、无装扮过期横幅；
   - 播放页：无试听提示条、无悬浮挂件、无勋章弹出，进度/收藏/评论/更多均正常。
 - **稳定性**：`logcat -b crash -d` 为空，宿主进程 `33960` 全程未重启。
+
+## 免费听 h5_task 上限实测 + 探针「可领任务被下标截断」回归修复（2026-12-12，20.9.4 / 20949）
+
+### 探针漏报（已修，`a8df408`）
+
+`RewardProbeFeature` 的打印条件是 `claimable && i < MAX_TASKS`，而 `claimable` 又写成
+`total_number > 0 && used_times < total_number`——两处同时错：
+
+- `total_number == 0` 表示**不限次数**（`pushtips` 等 49 条全天如此），被这条判成"不可领"；
+- 排在 `#20` 之后、秒数不超过 3600 的可领任务**一律不打印**。
+
+真机证据（`reward.probe=1`，58 条任务）：
+
+```
+probe reward.task count=58 open=58 unlimited=49 notable=ImportPlaylist=86400s
+probe reward.open[22] id=RecommendationFreeDialog type=3 seconds=1800s total=1 used=0
+```
+
+按旧条件，**38 条可领任务在日志里根本不存在**，包括 `#22` 那个 h5_task——用旧探针查
+会得出"没有可领任务"的相反结论。现在可领任务无条件打紧凑行，汇总行补 `count= open= unlimited=`。
+这是同一个坑第三次复发（前两次记录见本文「免费听补时长」与「能申请超大」两节），
+所以结论写进了代码注释：[RewardProbeFeature.kt](../app/src/main/java/dev/kugou/kugouhook/features/RewardProbeFeature.kt) 的过滤条件里不再允许出现任何下标上限。
+
+### h5_task 申请 86400 → 实发 86400
+
+`reward.forceTask=RecommendationFreeDialog` + `reward.forceSeconds=86400` + `reward.forceClaim=1`
+（当天 `used_times=0`，只有一次机会）：
+
+```
+auto claim: submit RecommendationFreeDialog type=1 level=1 asked=86400s
+probe reward.submit result=... data=DataBean{status=1, seconds=86400,
+    issued_detail='dynamic task, 1800,86400,s_seconds < c_seconds', ...}
+auto claim: qualification left=8821s → 95220s  used=1/10
+```
+
+24 h 一次给满，**没有被服务端截断**。`issued_detail` 里的 `s_seconds < c_seconds` 是拿申请量
+跟卡片自带的 1800 比，不是跟实发量比——20.6.4 申请 36000 也是这条 `<` 却照发 36000，
+所以它只能当分类标记（首段 `dynamic task` = 不封顶）。更详细的机理见
+[REVERSE-NOTES.md](REVERSE-NOTES.md) §16.6 / §16.8。
+
+### 降为 `ImportPlaylist` 的下位（排序改动）
+
+`expectedSeconds` 对 `task_type == 3` 返回 `DYNAMIC_ASK_SECONDS`(86400)，与 `ImportPlaylist`
+并列；并列时把稀缺的动态任务压到后面（`total_number=1`，用完回 `30031`），
+所以"先花不稀缺的"。
+
+冷启动一次的 qualification 捕获（Debug 包，20.9.4 / `20949`）：
+
+```
+symbols: source=cache resolved=41/41 scanMs=4417
+install summary: hooks installed=82 skipped=0
+auto claim: qualification left=94239s used=1/10 canShow=1 area=02
+  candidates=50 top=ImportPlaylist(1/86400s),RecommendationFreeDialog(3/86400s),pushtips(5/6000s)
+```
+
+改之前第二位是 `pushtips(5/6000s)`——动态任务卡片只有 1800，排在所有阶梯任务之后，
+永远不会被选中。`left=94239s` 远高于 `THRESHOLD_SECONDS=900`，本次没有任何提交，
+`used` 保持 `1/10`。

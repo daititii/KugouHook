@@ -943,11 +943,58 @@ auto claim: qualification left=173967s used=1/10        ← 刷新成功（修�
 - `total_number == 1` **不等于** h5_task：`freemodebanner` 也是 1，但它报 10800 仍被截成 1800。
 - `task_type` 的 `3` 与 `1/5` 是两类东西：1/5 决定**客户端**怎么算秒数，3 决定**服务端**放不放行。
 
-### 16.6 未探到的上限
+### 16.6 上限：86400 足额发放（2026-12-12 补测）
 
-h5_task 到底允许多大没探到：20.6.4 试到 36000 都原样通过。今天唯一的 h5_task 已被
-1800 消耗掉，要等它次日重置才能继续往上试。`reward.forceSeconds` 已经留好，明天直接
-报 86400 / 604800 各试一次即可。
+结论先行：**一次申请 86400 秒，服务端原样发放 86400 秒，没有截断。**
+
+12-05 那次唯一的 h5_task 被 1800 消耗掉了，所以当时只能留待次日重测。12-12 换新的一天
+（`used_times` 归 0）用 `reward.forceTask=RecommendationFreeDialog` +
+`reward.forceSeconds=86400` + `reward.forceClaim=1` 提交：
+
+```
+auto claim: submit RecommendationFreeDialog type=1 level=1 asked=86400s
+probe reward.submit result=... data=DataBean{status=1, seconds=86400,
+    issued_detail='dynamic task, 1800,86400,s_seconds < c_seconds', ...}
+auto claim: granted=86400s detail=dynamic task, 1800,86400,s_seconds < c_seconds
+auto claim: qualification left=8821s → 95220s  used=1/10
+```
+
+申请 86400 → 实发 86400（余额 `8821 → 95220`，差的 86399 是中间过了一秒）。
+
+**`s_seconds < c_seconds` 不是"被截断"的证据。** 那个比较是拿申请量跟**卡片自带的
+1800** 比，不是跟实发量比；20.6.4 时代申请 36000 也是这条 `<` 却照样实发 36000。
+所以它只能当分类标记读：首段 `dynamic task` = h5_task 不封顶。
+
+再往上的值（604800 / 更长的多日额度）今天没有机会试——h5_task 每天只有一次，
+一次试完当天就没了。要探得等下一次 `used_times` 重置；不过 86400 已经等于
+`ImportPlaylist` 这个单值上限，日常使用没有继续加码的动机。
+
+### 16.8 当作 `ImportPlaylist` 的下位
+
+两个任务都能一次给满 24 h：
+
+| 任务 | `task_type` | 卡片 `seconds` | 申请 | 实发 | 稀缺性 |
+|---|---|---|---|---|---|
+| `ImportPlaylist` | 1 | 86400 | 86400 | 86400 | 常态可用 |
+| `RecommendationFreeDialog` | 3 | 1800 | 86400 | 86400 | `total_number=1`，用完 `30031` |
+
+所以 h5_task 不必天天用，它的价值在**下位**：宿主有两套任务表，歌单页那套只有 19 条、
+里面没有 `ImportPlaylist`；`ImportPlaylist` 被服务端拒（`30028` 之类）时也需要替身。
+
+实现上只改了排序：`expectedSeconds` 对 `task_type == 3` 返回 `DYNAMIC_ASK_SECONDS`(86400)，
+于是两者并列第一；并列时用 `thenBy { if (it.taskType == TASK_TYPE_DYNAMIC) 1 else 0 }`
+把稀缺的动态任务压到后面。这样"预期给一样多时，先花不稀缺的"，动态任务只在
+`ImportPlaylist` 缺失或失败时才被用掉。
+
+真机上的排序证据（20.9.2，2026-12-12，冷启动一次的 qualification 捕获）：
+
+```
+auto claim: qualification left=94239s used=1/10 canShow=1 area=02
+  candidates=50 top=ImportPlaylist(1/86400s),RecommendationFreeDialog(3/86400s),pushtips(5/6000s)
+```
+
+改之前同一行第二位是 `pushtips(5/6000s)`——动态任务卡片 1800，排在所有阶梯任务之后。
+（`top=` 打印的是 `expectedSeconds`，所以这里显示的是 86400 而不是卡片的 1800。）
 
 ### 16.7 新增诊断开关
 

@@ -361,7 +361,9 @@ ClickIncentive / DownloadIncentive / LandingPageIncentive 的加成，那是"真
 
 所以报得比卡片标称更多纯属无效。早先那个 `CLAIM_SECONDS = 10800` 常量已经删掉，
 现在 `asked` 由 `expectedSeconds()` 按候选任务算出：单值任务取卡片 `seconds`，
-阶梯任务按 `stepDuration` 累加 `STEPPED_LEVEL` 步。
+阶梯任务按 `stepDuration` 累加 `STEPPED_LEVEL` 步，`task_type == 3`（h5_task）按
+`DYNAMIC_ASK_SECONDS`(86400) 报——**这张表里"不超过卡片"的规律对 h5_task 不成立**，
+它的卡片 `seconds` 只是显示值，服务端不封顶（见下）。
 
 **剩余时长不能用 `RewardAdFreeListenTimeManager#g()`。** 它的 `a` 字段只在 `o()` 里赋值，
 领取之后不会重算，会一直停在旧值上，导致"刚补完又立刻判定该补"。这里改用发奖资格响应里的
@@ -414,6 +416,24 @@ else           { v7_15 = qk5.r.b(p34); ... }            // 阶梯：stepDuration
 中间还插过一次 `sortedByDescending { entrance_id != 0 }`，本意是"优先真入口任务"。
 20.8.8 上它把 `VIPSongNumTask`（`entrance_id=60`）顶到第一位，而服务端不认这个 id。
 `entrance_id` 描述的是卡片从哪进来，和能不能领无关。
+
+#### `task_type == 3` 报 86400，并作为 `ImportPlaylist` 的下位
+
+h5_task（`task_type == 3`）是唯一一条服务端不按卡片封顶的任务：卡片写 1800，报 86400
+就发 86400（2026-12-12 实测，`issued_detail` 首段 `dynamic task`）。它稀缺——`total_number=1`，
+用完回 `30031`。
+
+因此 `expectedSeconds()` 把它算成 86400，与 `ImportPlaylist` 并列；并列时用
+`thenBy { if (it.taskType == TASK_TYPE_DYNAMIC) 1 else 0 }` 把稀缺的压到后面：
+
+```
+top=ImportPlaylist(1/86400s),RecommendationFreeDialog(3/86400s),pushtips(5/6000s)
+```
+
+日常一天只需要一次 24 h（`ImportPlaylist` 一次就够），动态任务真正的价值是**下位**：
+歌单页那套 19 条任务表里没有 `ImportPlaylist`，`ImportPlaylist` 被拒（`30028`）时也需要替身。
+这里是排序，不是"用显示字段卡流程"——`expectedSeconds` 只决定尝试顺序，
+能不能领仍然由 `canShow` 与 `usedTimes`/`number` 判。
 
 #### 候选池必须累积，不能跟着宿主的请求缩水
 

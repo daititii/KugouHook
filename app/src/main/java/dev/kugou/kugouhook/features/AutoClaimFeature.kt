@@ -264,17 +264,36 @@ class AutoClaimFeature : Feature {
                 )
             }
             .distinctBy { it.id }
-            .sortedByDescending { expectedSeconds(it, steps, usedTimes) }
+            .sortedWith(
+                // 谁预期给得多谁先试；**预约相同时把动态任务排后面**。
+                // h5_task 每天只有一次（`total_number=1`），用完就 `30031`，
+                // 而 `ImportPlaylist` 这类单值大额任务不稀缺。
+                // 两者的预期实发都是 86400，让不稀缺的先上，稀缺的留作下位。
+                compareByDescending<TaskCandidate> {
+                    expectedSeconds(it, steps, usedTimes)
+                }.thenBy { if (it.taskType == TASK_TYPE_DYNAMIC) 1 else 0 }
+            )
             .toList()
     }
 
     /**
-     * 估算这个候选实际能发多少秒，用于排序。
+     * 估算这个候选实际能发多少秒，用于排序**和**决定提交时申请多少。
      *
-     * 阶梯任务复刻 `qk5.r#b(level)` 的算法：从 `usedTimes` 起连续取 `STEPPED_LEVEL` 步，
-     * 超出阶梯表长度就取最后一格。单值任务直接用它自己的 `seconds`。
+     * 三种分支对应宿主 `qk5\i.java:246-290` 的真实行为：
+     * - `task_type == 5`（阶梯）→ 复刻 `qk5.r#b(level)`：从 `usedTimes` 起连续取 [STEPPED_LEVEL] 步；
+     * - `task_type == 3`（h5_task / 动态任务）→ **申请多少就发多少**，与卡片无关，按
+     *   [DYNAMIC_ASK_SECONDS] 申请；
+     * - 其它 → 单值分支 `recordManager.d1(taskId)`，只取卡片自己的 `seconds`。
+     *
+     * 动态任务这一条是 2026-12-12 真机测出来的：`RecommendationFreeDialog`
+     * （`task_type=3`、卡片 `seconds=1800`、`total_number=1`）申请 86400，
+     * 实发 86400，`issued_detail=dynamic task, 1800,86400,...`，余额
+     * `8821 → 95220`。此前它一直没被选中过，就因为卡片只有 1800、排序排在最后。
      */
     private fun expectedSeconds(candidate: TaskCandidate, steps: List<Int>, usedTimes: Int): Int {
+        if (candidate.taskType == TASK_TYPE_DYNAMIC) {
+            return maxOf(candidate.seconds, DYNAMIC_ASK_SECONDS)
+        }
         if (candidate.taskType != TASK_TYPE_STEPPED || steps.isEmpty()) return candidate.seconds
         var sum = 0
         for (i in 0 until STEPPED_LEVEL) {
@@ -524,12 +543,19 @@ class AutoClaimFeature : Feature {
      * 请求参数跟着候选任务走，**不再有全局的固定申请值**：
      * - `task_type == 5` → `gradientRewardLevel = STEPPED_LEVEL`，宿主用 `qk5.r#b()` 按阶梯表
      *   累加出真正要申请多少；`seconds` 传同样算出来的值，保持请求体自洽。
+     * - `task_type == 3`（h5_task）→ `gradientRewardLevel = 1` 与原版一致，但 `seconds`
+     *   **按 [DYNAMIC_ASK_SECONDS] 报，不看卡片**：服务端对这类任务是「申请多少发多少」。
      * - 其它类型 → `gradientRewardLevel = 1`，宿主走 `d1(taskId)` 取该任务卡自己的 `seconds`。
      *
      * 2026-12-02 实测得到的上限规则：`max_seconds` 就是**该任务卡自己的 `seconds`**——
      * 拿 `HomePageIconRedDot`（卡片 1800）报 10800 会被截成 1800 并写 `c_seconds > max_seconds`；
      * 拿 `ImportPlaylist`（卡片 86400）报 86400 则 `s_seconds == c_seconds` 原样通过。
-     * 所以报得比卡片标称更多纯属无效，直接照卡片的来。
+     * 所以对**普通任务**报得比卡片标称更多纯属无效，直接照卡片的来。
+     *
+     * 唯一的例外就是 h5_task：它没有 `max_seconds` 这一层，
+     * 2026-12-05 报 10800 被 `30031`（当天次数已用完）挡住，2026-12-12 换新的一天报
+     * 86400 直接足额发放。所以「不超过卡片」这条规则**不适用于 `task_type == 3`**，
+     * 在 [expectedSeconds] 里已经分流。
      */
     private fun submit(ctx: FeatureContext, candidate: TaskCandidate): Boolean {
         val m = submitMethod ?: return false
@@ -721,6 +747,30 @@ class AutoClaimFeature : Feature {
 
         /** `task_type` 为 5 时宿主走 `qk5.r#b(gradientRewardLevel)` 阶梯累加。 */
         const val TASK_TYPE_STEPPED = 5
+
+        /**
+         * `task_type` 为 3 时是 h5_task（宿主侧叫 dynamic task），**申请多少发多少**。
+         *
+         * 服务端在 `issued_detail` 首段写 `dynamic task` 的就是这一类；
+         * 首段为空的是普通任务，一律被截到卡片自己的 `seconds`（`c_seconds > max_seconds`）。
+         *
+         * 判定不能看 `total_number == 1`——`freemodebanner` 也是 1 次，但它照样被截断。
+         * 2026-12-05 真机四次对照实验定下的判据只有 `task_type`。
+         */
+        const val TASK_TYPE_DYNAMIC = 3
+
+        /**
+         * 动态任务的申请量。**没有服务端封顶**，实测所以按「一天」报。
+         *
+         * 2026-12-12 真机：`RecommendationFreeDialog`（`task_type=3`、卡片 1800、`total_number=1`）
+         * 申请 86400 → 实发 86400，`issued_detail=dynamic task, 1800,86400,s_seconds < c_seconds`，
+         * 余额 `8821 → 95220`。再高的值（172800 之类）没测过，等下一次 `used_times` 重置再验。
+         *
+         * 报 86400 的实际意义：`ImportPlaylist` 一次也是 86400，两个任务各领一次就是 48 h；
+         * 但日常一天只需要一次 24 h，所以它真正的价值是**在 `ImportPlaylist` 不在任务表里时顶上**
+         * （宿主有两套任务表，歌单页那套只有 19 条、没有 `ImportPlaylist`）。
+         */
+        const val DYNAMIC_ASK_SECONDS = 86_400
 
         /**
          * 阶梯任务的 `gradientRewardLevel`：本次覆盖几步阶梯。
