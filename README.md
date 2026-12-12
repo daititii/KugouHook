@@ -35,6 +35,7 @@
 - 迷你播放栏与播放页底部的推广提示条及弹出/上移动画（`ListenPromptBarDelegate`、`PlayerListenPanel` 及全套 `Vip*PlayBarContactContainer`）
 - 播放页进度条下方功能引导条（如蓝牙静噪强音、VIP/音效促销等 `CtrlTextEntryHostView` 入口）
 - 播放页歌曲/歌手勋章星环弹出动画（保持原铃铛按钮可用，不再在功能栏上方弹出旋转勋章）
+- 应用内顶部悬浮推广通知条（`notifikation_bar` / `FxNotificationViewV2` 现金红包与 VIP/直播导流卡片，保留私聊、导入歌单完成、AIK 创作发行通知）
 - 其余 10 个已登记广告位的兜底屏蔽：播放页横幅 / 链接卡（`play_banner` / `playpage_link`）、CPM 全屏弹窗（`mobile_window`）、悬浮挂件与播放栏宠物（`multi_page_pendant` / `multi_page_pendant_playbar_pet`）、首页金刚位与歌单运营位（`home_kingkong` / `home_op_list`）、「我的」页任务中心入口与运营链接（`task_center_entrance` / `mine_link`），以及底部网赚/VIP tab（`mobile_bottom_tab`）
 
 播放行为不变：会员歌曲仍按酷狗原有逻辑试听或跳转。
@@ -60,14 +61,14 @@ reward.autoClaim=1
 
 | 项目 | 内容 |
 |---|---|
-| 适配版本 | 酷狗音乐 `com.kugou.android` v20.6.4（versionCode 20649）、v20.8.8（20889）与 v20.9.2（20929） |
+| 适配版本 | 酷狗音乐 `com.kugou.android` v20.6.4（versionCode 20649）、v20.8.8（20889）、v20.9.2（20929）与 v20.9.4（20949） |
 | 其他版本 | 部分规则可能失效。失效的规则会被单独跳过并写进日志，其余照常生效 |
 | Android | 8.0（API 26）及以上，`arm64-v8a` / `armeabi-v7a` |
 | LSPosed | Modern API 102 及以上 |
 | 作用域 | `com.kugou.android` |
 | 模块包名 | `io.github.daititii.kugouhook` |
 
-全部核心规则现已统一为单轨零硬编码实现：不再依赖写死的 `0x7f0a...` 控件 ID 或混淆名表，而是通过「唯一签名 / 全 DEX 唯一字符串 / 结构字段与视图类语义」在首次启动时由 DexKit 定位并缓存，因此在 20.6.4、20.8.8 与 20.9.2 上表现一致——其中推荐流间距装饰采用「结构规则优先、字符串锚点兜底」，兼容 20.6.4 无 `onDrawOver` 的旧实现。再往后的新版本属于「部分规则可能失效」这一档：哪条没解析到，日志里的 `install summary` 会写清楚，其余照常。
+全部核心规则现已统一为单轨零硬编码实现：不再依赖写死的 `0x7f0a...` 控件 ID 或混淆名表，而是通过「唯一签名 / 全 DEX 唯一字符串 / 结构字段与视图类语义」在首次启动时由 DexKit 定位并缓存，因此在 20.6.4、20.8.8、20.9.2 与 20.9.4 上表现一致——其中推荐流间距装饰采用「结构规则优先、字符串锚点兜底」，兼容 20.6.4 无 `onDrawOver` 的旧实现。再往后的新版本属于「部分规则可能失效」这一档：哪条没解析到，日志里的 `install summary` 会写清楚，其余照常。
 
 ## 安装
 

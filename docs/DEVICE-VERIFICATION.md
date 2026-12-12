@@ -1616,3 +1616,40 @@ auto claim: qualification left=206923s used=2/10 canShow=1 area=02 steps=[1800, 
 host baseline=empty (first run)
 REGRESSION: feature ... installed no hooks on host <老版本号>
 ```
+
+## 首页/全局顶部悬浮「现金红包」运营通知条清除（2026-12-12，Release R8）
+
+- **定位与复现（`kugoumessage.db` + `rust_ASC` 三版本核对 + Frida 实机回放）**：
+  - 该卡片并不在 `TingRecRootLayout` 内部，而是宿主收到 `tag="notifikation_bar"` 的推送消息后，在 `MediaReceiver` 解析为 `FxShowBean`（`k8.b` / `v9.b`）并调用 `FxNotificationMsgPresenter#u(FxShowBean, RequestManager, long)`（20.6.4/20.9.2 `j8.e#u`，20.8.8 `u9.e#u`），再由 `FxNotificationViewManager` 向 `android.R.id.content` 顶部注入 `FxNotificationViewV2`（`res/a/dt0.xml`）。
+  - 在设备 `kugoumessage.db` 中定位到实机下发原包：`ad_type=14`、`aid=453881`、`title="hi～你来啦，把现金红包领一下"`、`desc="会员卡、现金红包都有"`、`extra_info.btn_jump_text="去领取"`（并在 `extra_info` 中伪装 `roomId=1` / `kugouId=1` 绕过直播通知开关）；回放 `MsgEntity` 后实机顶栏完整复现出与截图一致的悬浮卡片。
+  - `"tryShow,  but beyondShowTimes"` 字符串在 20.6.4（`j8.e#u`）、20.8.8（`u9.e#u`）、20.9.2（`j8.e#u`）三个版本上均唯一命中 `FxNotificationMsgPresenter` 入口方法。
+- **实现**：
+  - `DexKitScanner` + `ResolvedSymbols`（`SCHEMA_VERSION = 9`，41 项）新增 `fxNotificationShowMethod`；
+  - 新增 [InAppNotificationPromoFeature.kt](app/src/main/java/dev/kugou/kugouhook/features/InAppNotificationPromoFeature.kt)（hook ID `ad.notification.inAppPromo`），在 `tryShow` 入口解析 `FxShowBean#toString()` 中的 `adType`：放行合法用户功能通知（`4`=私聊、`5`=导入歌单完成、`10`=AIK 创作发行通知），拦截其余推广类型（含 `14`=现金红包 H5 活动、`1`/`2`/`11`=直播与 K 歌导流、`6`/`15`=音效/VIP 试用），解析失败时 fail-open 放行。
+- **真机验收（PID `24494`）**：
+  - 单元测试 + 构建：`.\gradlew.bat --offline :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon` 通过（`BUILD SUCCESSFUL in 1m 20s`）。
+  - 冷启动 `symbols: source=cache resolved=41/41 scanMs=4095`、`hook installed: ad.notification.inAppPromo -> j8.e#u`、`host baseline updated (baseline=20929 29 features): features=29/29 enabled (disabled=4)`、`install summary: hooks installed=82 skipped=0`。
+  - 实机回放同款 `ad_type=14` 负载：日志命中 `blocked in-app top notification promo (e#u adType=14 aid=453881 title='hi～你来啦，把现金红包领一下')`，顶栏零弹窗、`FxNotificationViewV2` 未实例化、`j8.u.a().d()` 保持 `false`、`logcat -b crash -d` 为空；对照回放 `ad_type=10`（AIK 发行通知）正常弹出 `FxNotificationViewV2`。
+
+## 酷狗 20.9.4（20949）宿主升级复核（2026-12-12，Release R8）
+
+宿主由 20.9.2 / `20929` 升到 20.9.4 / `versionCode=20949`（`lastUpdateTime=2026-12-12 19:50:32`）。代码与模块**未做任何版本判断或改动**，仅靠缓存指纹失效后的运行期重扫跟进。
+
+- **首次启动（指纹失效 → 后台重扫）**：
+  - `host versionCode=20949 (no version gating: targets resolve per launch)`、`host baseline=20949 29 features`
+  - `install summary: hooks installed=43 skipped=0 deferred=30 (symbol scan pending)`，日志里 30 条 `defer hook ...: symbol scan pending`
+  - `symbol scan finished: source=dexkit resolved=41/41 scanMs=4417; restarting host once`
+- **自动重启后（走缓存）**：
+  - `symbols: source=cache resolved=41/41 scanMs=4417` → `install summary: hooks installed=82 skipped=0`
+  - `host baseline updated (baseline=20949 29 features): features=29/29 enabled (disabled=4)`
+  - 全日志无 `REGRESSION:`，无残留 `defer hook`
+- **混淆名漂移后被运行期解析自动跟上**（同一份代码，0 改动）：
+  - `ad.notification.inAppPromo -> g8.e#u`（20929 上是 `j8.e#u`）
+  - `ad.mine.link -> z7.a#g`（20929 上是 `c8.a#g`）
+  - 其余目标照常解析，如 `ad.home.kingkong -> com.kugou.android.app.newtingtab.helper.j0#q0`
+- **基线文件只追加、不覆盖**：`cache/kugouhook.host-baseline.json` 在同一份文件里同时存 `"20929"` 与 `"20949"` 两档，各 29 条 feature 名单。
+- **界面巡检（`adb exec-out screencap`，1440×3200）**：
+  - 首页：无「免费听」按钮、无运营条（`suppressed home operation promo text=[话费积分兑会员]`）、无 VIP 徽章；
+  - 「我的」：无 banner、无任务中心入口、无免费听卡、无装扮过期横幅；
+  - 播放页：无试听提示条、无悬浮挂件、无勋章弹出，进度/收藏/评论/更多均正常。
+- **稳定性**：`logcat -b crash -d` 为空，宿主进程 `33960` 全程未重启。

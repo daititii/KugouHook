@@ -1,6 +1,5 @@
 package dev.kugou.kugouhook.targets
 
-import dev.kugou.kugouhook.BuildConfig
 import dev.kugou.kugouhook.runtime.ClassResolver
 import dev.kugou.kugouhook.runtime.Flags
 import dev.kugou.kugouhook.runtime.ModuleLog
@@ -24,8 +23,6 @@ import java.io.File
  */
 internal object SymbolResolver {
 
-    private const val CACHE_FILE = "kugouhook.symbols.json"
-
     /** 启动路径专用：只读缓存。命中返回符号集，未命中返回 `null`（调用方自行决定何时后台扫描）。 */
     fun loadCached(
         hostApkPaths: List<String>,
@@ -35,25 +32,13 @@ internal object SymbolResolver {
         log: ModuleLog
     ): ResolvedSymbols? {
         val existingApks = existingApks(hostApkPaths)
-        val fingerprint = buildFingerprint(existingApks, hostVersionCode)
-        val cacheFile = cacheFile(hostDataDir) ?: return null
-        if (!cacheFile.isFile) return null
-
-        val cached = runCatching { cacheFile.readText(Charsets.UTF_8) }
-            .getOrNull()
-            ?.let { ResolvedSymbols.fromJson(it) }
-            ?: return null
-        if (cached.schemaVersion != ResolvedSymbols.SCHEMA_VERSION ||
-            cached.fingerprint != fingerprint ||
-            cached.scanError != null
-        ) {
-            return null
-        }
-        if (!cached.validateCache(resolver)) {
-            log.warn("symbol cache validation failed, rescan required")
-            return null
-        }
-        return cached.copy(source = ResolvedSymbols.SOURCE_CACHE)
+        val fingerprint = SymbolCacheStore.fingerprint(existingApks, hostVersionCode)
+        return SymbolCacheStore(
+            hostDataDir = hostDataDir,
+            fingerprint = fingerprint,
+            resolver = resolver,
+            warn = log::warn
+        ).load()
     }
 
     /**
@@ -71,7 +56,7 @@ internal object SymbolResolver {
         log: ModuleLog
     ): ResolvedSymbols {
         val existingApks = existingApks(hostApkPaths)
-        val fingerprint = buildFingerprint(existingApks, hostVersionCode)
+        val fingerprint = SymbolCacheStore.fingerprint(existingApks, hostVersionCode)
         if (!flags.enabled(Flags.DEXKIT_SCAN)) {
             log.info("symbol scan skipped (dexkit.scan=0)")
             return ResolvedSymbols.empty(fingerprint, ResolvedSymbols.SOURCE_DISABLED)
@@ -84,42 +69,15 @@ internal object SymbolResolver {
         }
 
         val scanned = DexKitScanner.scan(primaryApk, module, hostDataDir, fingerprint, log)
-        if (scanned.scanError == null) {
-            cacheFile(hostDataDir)?.let { writeAtomically(it, scanned.toJson(), log) }
-        }
+        SymbolCacheStore(
+            hostDataDir = hostDataDir,
+            fingerprint = fingerprint,
+            resolver = null,
+            warn = log::warn
+        ).store(scanned)
         return scanned
     }
 
     private fun existingApks(hostApkPaths: List<String>): List<String> =
         hostApkPaths.distinct().filter { it.isNotBlank() && File(it).isFile }
-
-    private fun cacheFile(hostDataDir: String?): File? =
-        hostDataDir?.let { File(it, "cache/$CACHE_FILE") }
-
-    private fun buildFingerprint(existingApks: List<String>, hostVersionCode: Long): String {
-        val apkStamps = if (existingApks.isEmpty()) {
-            "-1:-1"
-        } else {
-            existingApks.joinToString("+") { path ->
-                val apk = File(path)
-                "${apk.length()}:${apk.lastModified()}"
-            }
-        }
-        return "$hostVersionCode:$apkStamps:m${BuildConfig.VERSION_CODE}"
-    }
-
-    private fun writeAtomically(target: File, content: String, log: ModuleLog) {
-        runCatching {
-            target.parentFile?.mkdirs()
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeText(content, Charsets.UTF_8)
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.delete()
-                target.writeText(content, Charsets.UTF_8)
-            }
-        }.onFailure {
-            log.warn("symbol cache write failed: ${it.javaClass.simpleName}: ${it.message}")
-        }
-    }
 }

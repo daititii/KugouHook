@@ -121,6 +121,10 @@ internal object DexKitScanner {
             val playbarTrialField = playbarTrialPair?.second
             val updateManagerClass = query("updateManagerClass", log) { scanUpdateManagerClass(bridge) }
             val singerDetailViewClass = query("singerDetailViewClass", log) { scanSingerDetailViewClass(bridge) }
+            val fxNotificationShow = query("fxNotificationShow", log) {
+                scanUniqueStringMethod(bridge, FX_NOTIFICATION_SHOW_ANCHOR)
+                    ?.takeIf { it.paramTypes.size == 3 }
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -166,7 +170,8 @@ internal object DexKitScanner {
                 listenPromptRootField = listenPromptRootField,
                 listenPromptBindMethod = listenPromptBind,
                 updateManagerClass = updateManagerClass,
-                singerDetailViewClass = singerDetailViewClass
+                singerDetailViewClass = singerDetailViewClass,
+                fxNotificationShowMethod = fxNotificationShow
             )
         }
 
@@ -656,6 +661,7 @@ internal object DexKitScanner {
     private const val SINGLE_LINE_LYRIC_VIEW = "com.kugou.framework.lyric3.SingleLineLyricView"
     private const val UPGRADE_PACKAGE = "com.kugou.version.upgrade"
     private const val SINGER_DETAIL_VIEW_PACKAGE = "com.kugou.android.netmusic.bills.singer.detail.ui.view"
+    private const val FX_NOTIFICATION_SHOW_ANCHOR = "tryShow,  but beyondShowTimes"
 
     private fun MethodData.toRef(): MethodRef =
         MethodRef(declaredClassName, methodName, paramTypeNames)

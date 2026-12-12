@@ -148,54 +148,58 @@ data class ResolvedSymbols(
     /** 版本升级弹窗管理器类名（`com.kugou.version.upgrade.b`）。 */
     val updateManagerClass: String? = null,
     /** 歌手页轮播详情视图类名（`...singer.detail.ui.view.c`）。 */
-    val singerDetailViewClass: String? = null
+    val singerDetailViewClass: String? = null,
+    /** 全局顶部浮层通知入口（`FxNotificationMsgPresenter#u(FxShowBean, RequestManager, long)`）。 */
+    val fxNotificationShowMethod: MethodRef? = null
 ) {
-    fun resolvedCount(): Int {
-        var count = 0
-        if (!splashDispatcherClass.isNullOrEmpty()) count++
-        if (splashGateMethod != null) count++
-        if (innerAdBinderClasses.isNotEmpty()) count++
-        if (commentAdEntryMethod != null) count++
-        if (homeMstcRequestMethod != null) count++
-        if (specialHeaderCloseMethod != null) count++
-        if (bluetoothPromoMethod != null) count++
-        if (dressOpImageGetter != null) count++
-        if (!feeFrontRunnerClass.isNullOrEmpty()) count++
-        if (pendantTouchMethod != null) count++
-        if (listenPromptShowMethod != null) count++
-        if (homeBadgeBindMethod != null) count++
-        if (homePromoCardPrepareMethod != null) count++
-        if (homeOperationRenderMethod != null) count++
-        if (rewardQualificationMethod != null) count++
-        if (rewardSubmitMethod != null) count++
-        if (homeFreeListenAddMethod != null) count++
-        if (vipContactShowMethod != null) count++
-        if (homeKingKongUpdateMethod != null) count++
-        if (mineLinkLoadMethod != null) count++
-        if (playerMedalShowMethod != null) count++
-        if (homeFeedItemDecorMethod != null) count++
-        if (favBannerCarouselMethod != null) count++
-        if (favAgentAbMethod != null) count++
-        if (favBannerSetupMethod != null) count++
-        if (homeBadgeGetterMethod != null) count++
-        if (homeOperationSlotField != null) count++
-        if (mineHeaderBindMethod != null) count++
-        if (mineBadgeField != null) count++
-        if (audiobookBindMethod != null) count++
-        if (mineFreeListenBindMethod != null) count++
-        if (mineFreeListenInitMethod != null) count++
-        if (queueBannerUpdateMethod != null) count++
-        if (queueBannerField != null) count++
-        if (playbarTrialMethod != null) count++
-        if (playbarTrialField != null) count++
-        if (listenPromptRootField != null) count++
-        if (listenPromptBindMethod != null) count++
-        if (!updateManagerClass.isNullOrEmpty()) count++
-        if (!singerDetailViewClass.isNullOrEmpty()) count++
-        return count
-    }
+    /** 单一符号清单：汇总与完整度统计均由这份清单派生。 */
+    private fun catalogValues(): List<Any?> = listOf(
+        splashDispatcherClass?.takeIf { it.isNotEmpty() },
+        splashGateMethod,
+        innerAdBinderClasses.takeIf { it.isNotEmpty() },
+        commentAdEntryMethod,
+        homeMstcRequestMethod,
+        specialHeaderCloseMethod,
+        bluetoothPromoMethod,
+        dressOpImageGetter,
+        feeFrontRunnerClass?.takeIf { it.isNotEmpty() },
+        pendantTouchMethod,
+        listenPromptShowMethod,
+        homeBadgeBindMethod,
+        homePromoCardPrepareMethod,
+        homeOperationRenderMethod,
+        rewardQualificationMethod,
+        rewardSubmitMethod,
+        homeFreeListenAddMethod,
+        vipContactShowMethod,
+        homeKingKongUpdateMethod,
+        mineLinkLoadMethod,
+        playerMedalShowMethod,
+        homeFeedItemDecorMethod,
+        favBannerCarouselMethod,
+        favAgentAbMethod,
+        favBannerSetupMethod,
+        homeBadgeGetterMethod,
+        homeOperationSlotField,
+        mineHeaderBindMethod,
+        mineBadgeField,
+        audiobookBindMethod,
+        mineFreeListenBindMethod,
+        mineFreeListenInitMethod,
+        queueBannerUpdateMethod,
+        queueBannerField,
+        playbarTrialMethod,
+        playbarTrialField,
+        listenPromptRootField,
+        listenPromptBindMethod,
+        updateManagerClass?.takeIf { it.isNotEmpty() },
+        singerDetailViewClass?.takeIf { it.isNotEmpty() },
+        fxNotificationShowMethod
+    )
 
-    fun totalCount(): Int = 40
+    fun resolvedCount(): Int = catalogValues().count { it != null }
+
+    fun totalCount(): Int = catalogValues().size
 
     fun validateCache(resolver: ClassResolver): Boolean {
         val classesOk = listOfNotNull(
@@ -238,7 +242,8 @@ data class ResolvedSymbols(
             mineFreeListenInitMethod,
             queueBannerUpdateMethod,
             playbarTrialMethod,
-            listenPromptBindMethod
+            listenPromptBindMethod,
+            fxNotificationShowMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
 
@@ -304,10 +309,11 @@ data class ResolvedSymbols(
         if (listenPromptBindMethod != null) put("listenPromptBindMethod", listenPromptBindMethod.toJson())
         if (updateManagerClass != null) put("updateManagerClass", updateManagerClass)
         if (singerDetailViewClass != null) put("singerDetailViewClass", singerDetailViewClass)
+        if (fxNotificationShowMethod != null) put("fxNotificationShowMethod", fxNotificationShowMethod.toJson())
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 8
+        const val SCHEMA_VERSION = 9
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -379,6 +385,7 @@ data class ResolvedSymbols(
                     listenPromptBindMethod = MethodRef.fromJson(obj.optJSONObject("listenPromptBindMethod")),
                     updateManagerClass = obj.optString("updateManagerClass", "").takeIf { it.isNotEmpty() },
                     singerDetailViewClass = obj.optString("singerDetailViewClass", "").takeIf { it.isNotEmpty() },
+                    fxNotificationShowMethod = MethodRef.fromJson(obj.optJSONObject("fxNotificationShowMethod")),
                 )
             }.getOrNull()
         }

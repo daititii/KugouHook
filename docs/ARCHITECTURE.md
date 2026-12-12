@@ -19,9 +19,9 @@ app/src/main/java/dev/kugou/kugouhook/
 │   └── ApkVersion.kt            从 APK 二进制 manifest 读 versionCode
 ├── targets/
 │   ├── KugouTargets.kt          稳定宿主类名/包名/协议常量契约（核心功能零混淆名与零 0x7f0a... ID）
-│   ├── ResolvedSymbols.kt       DexKit 40 项语义发现结果（MethodRef / FieldRef）与缓存自检载体
+│   ├── ResolvedSymbols.kt       DexKit 41 项语义发现结果（MethodRef / FieldRef）与缓存自检载体
 │   ├── DexKitLoader.kt          四级 libdexkit.so 加载回退链（支持 arm64-v8a / armeabi-v7a 进程自适配）
-│   ├── DexKitScanner.kt         单会话 40 项窄范围语义扫描（接口/日志串/字段类型/调用拓扑，要求唯一命中）
+│   ├── DexKitScanner.kt         单会话 41 项窄范围语义扫描（接口/日志串/字段类型/调用拓扑，要求唯一命中）
 │   └── SymbolResolver.kt        Split-APK 指纹缓存（cache/kugouhook.symbols.json）：启动只读缓存，扫描走后台线程
 ├── features/
 │   ├── ViewVisibilityGuard.kt   共享 View.setVisibility 守卫（整型 ID 快速路径 + 动态学习 feeBannerId）
@@ -52,7 +52,8 @@ app/src/main/java/dev/kugou/kugouhook/
 │   ├── PlayerExtraSlotsFeature.kt 播放页补充广告位（`play_banner` / `playpage_link` getter 返回 null）
 │   ├── PopupAndPendantAdFeature.kt 全屏弹窗与全套悬浮/播放栏宠物挂件（`mobile_window` / `multi_page_pendant*`）
 │   ├── HomeExtraAdSlotsFeature.kt 首页补充广告位与底部栏（`home_kingkong` / `home_op_list` / `mobile_bottom_tab`）
-│   └── MineExtraAdSlotsFeature.kt 「我的」页补充广告位（`task_center_entrance` / `mine_link`）
+│   ├── MineExtraAdSlotsFeature.kt 「我的」页补充广告位（`task_center_entrance` / `mine_link`）
+│   └── InAppNotificationPromoFeature.kt 顶部悬浮运营通知条（`FxNotificationMsgPresenter#tryShow` 前置按 `adType` 过滤推广推送）
 └── probes/
     ├── UiProbeFeature.kt        UI 弹窗与推广容器观测探针（ui.probe / ui.probe.text / ui.probe.id）
     ├── RewardProbeFeature.kt    激励视频发奖链路观测探针（reward.probe）
@@ -95,7 +96,7 @@ app/src/main/java/dev/kugou/kugouhook/
 
 ### 宿主基线：自学习的"这个版本本来就该有什么"
 
-文件 `cache/kugouhook.host-baseline.json`，形如 `{"20929":["feed-ad","splash-ad",...]}`，
+文件 `cache/kugouhook.host-baseline.json`，形如 `{"20929":["feed-ad","splash-ad",...],"20949":["feed-ad",...]}`，
 每个 versionCode 一档，最多留 4 档（旧档被挤掉时退回"首次见到"的处理方式，不会误报）。
 
 | 情况 | 判定 |
@@ -150,13 +151,13 @@ app/src/main/java/dev/kugou/kugouhook/
 
 1. **Tier 1（天然稳定）**：不依赖混淆符号（`CopyOnWriteArrayList`、`PAGRefreshHeaderView`、`PlayerFreeModeContentViewX`、`PlayerCard#getAds`）。
 2. **Tier 2（纯反射签名/布局语义唯一匹配）**：`ClassResolver#findUniqueMethod` / `findUniqueFieldByType` 在稳定宿主类或内部类上按参数/返回/字段类型**唯一匹配**，局部动态布局（如 `PlaylistAiSubmitPromoFeature`）在宿主局部 ViewTree 按固定文案匹配，零 native 依赖。
-3. **Tier 3（DexKit 语义发现 + 指纹缓存 + 自检）**：`SymbolResolver` 纳入 `base.apk` 与全部 `splitSourceDirs` 的大小与修改时间戳以及模块版本号作为缓存指纹（`cache/kugouhook.symbols.json`）。仅在宿主/模块首次升级或自检失败（`validateCache`）时加载一次 `libdexkit.so` 跑 40 项窄范围语义查询（定位类、`MethodRef` 与 `FieldRef`），后续冷启动直接走缓存、零 native 加载。所有动态隐藏出的控件 ID 均在首次命中后实时向 `ViewVisibilityGuard` 登记，彻底移除 `0x7f0a...` 资源 ID 与混淆名硬编码。
+3. **Tier 3（DexKit 语义发现 + 指纹缓存 + 自检）**：`SymbolResolver` 纳入 `base.apk` 与全部 `splitSourceDirs` 的大小与修改时间戳以及模块版本号作为缓存指纹（`cache/kugouhook.symbols.json`）。仅在宿主/模块首次升级或自检失败（`validateCache`）时加载一次 `libdexkit.so` 跑 41 项窄范围语义查询（定位类、`MethodRef` 与 `FieldRef`），后续冷启动直接走缓存、零 native 加载。所有动态隐藏出的控件 ID 均在首次命中后实时向 `ViewVisibilityGuard` 登记，彻底移除 `0x7f0a...` 资源 ID 与混淆名硬编码。
 
 ### 扫描不在启动路径上：`loadCached` / `scanAndCache` 两段式
 
 `onPackageReady` 跑在**主线程、开屏还没画完**的时刻，所以这里**只读缓存，绝不同步扫描**。
 
-这条规矩是被实测事故逼出来的：把 40 项扫描内联在 `onPackageReady` 里时，
+这条规矩是被实测事故逼出来的：把 41 项扫描内联在 `onPackageReady` 里时，
 真机冷启动 `am start -W` 的 `TotalTime` 从 4.4 秒涨到"不返回"，日志停在
 `dexkit loaded via System.loadLibrary` 之后不动。抓 `/proc/<pid>/wchan` 看到
 **全部线程都是 `do_freezer_trap`** —— 扫描期间宿主被判后台冻结，主线程上的
@@ -168,9 +169,9 @@ native 扫描跟着冻住，直到进程解冻才继续（那次 `install summar
 | 阶段 | 行为 |
 |---|---|
 | 启动 | `SymbolResolver.loadCached` 校验指纹 + `validateCache`，命中即还原，**不加载 `libdexkit.so`** |
-| 未命中 | 符号集记为 `source=pending`，依赖符号的 hook 走 `HookManager` 的 `deferred` 记账（**不计入 `lost`**），`install summary` 打成 `installed=39 skipped=0 deferred=31 (symbol scan pending)` |
-| 后台 | `kugouhook-symbol-scan` 守护线程（`MIN_PRIORITY`）跑 `scanAndCache`，实测 `scanMs=3806` |
-| 收尾 | **回读缓存确认可复用**后写日志、`log.close()` 落盘，然后发 `getLaunchIntentForPackage` 重启宿主；下一轮直接 `source=cache resolved=40/40` |
+| 未命中 | 符号集记为 `source=pending`，依赖符号的 hook 走 `HookManager` 的 `deferred` 记账（**不计入 `lost`**），`install summary` 打成 `installed=43 skipped=0 deferred=30 (symbol scan pending)` |
+| 后台 | `kugouhook-symbol-scan` 守护线程（`MIN_PRIORITY`）跑 `scanAndCache`，实测 `scanMs=4417` |
+| 收尾 | **回读缓存确认可复用**后写日志、`log.close()` 落盘，然后发 `getLaunchIntentForPackage` 重启宿主；下一轮直接 `source=cache resolved=41/41` |
 
 两处防回退设计：
 
@@ -253,8 +254,8 @@ native 扫描跟着冻住，直到进程解冻才继续（那次 `install summar
 三条约束决定了它的写法：
 
 1. **跨版本靠结构，不靠控件 ID。** 全部规则统一走「唯一签名 / 全 DEX 唯一字符串 / 稳定字段类型」
-   解析，代码里没有按版本号分叉的两套目标。实测：20.9.2 上 `resolved=40/40`、
-   `installed=81 skipped=0`。
+   解析，代码里没有按版本号分叉的两套目标。实测：20.9.2 与 20.9.4 上 `resolved=41/41`、
+   `installed=82 skipped=0`。
 2. **拦的是"呈现"，不是"能力"。** 自动购买弹窗只在它即将弹出时短路，
    试听计时、播放状态、会员权限一律不碰。用户仍然只能按原有权限听歌。
 3. **共享容器不能整体隐藏。** 搜索历史那次事故就是教训：`uo_` 同时承载历史、
