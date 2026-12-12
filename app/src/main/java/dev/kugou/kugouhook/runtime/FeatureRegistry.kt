@@ -9,6 +9,7 @@ import dev.kugou.kugouhook.features.HomeFreeListenButtonFeature
 import dev.kugou.kugouhook.features.HomePromoFeature
 import dev.kugou.kugouhook.features.HomeRefreshTipFeature
 import dev.kugou.kugouhook.features.InAppNotificationPromoFeature
+import dev.kugou.kugouhook.features.PerformanceGuideBannerFeature
 import dev.kugou.kugouhook.features.LBookCardPromoFeature
 import dev.kugou.kugouhook.features.MineBannerFeature
 import dev.kugou.kugouhook.features.MineExtraAdSlotsFeature
@@ -73,6 +74,7 @@ object FeatureRegistry {
             HomeExtraAdSlotsFeature(),
             MineExtraAdSlotsFeature(),
             InAppNotificationPromoFeature(),
+            PerformanceGuideBannerFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

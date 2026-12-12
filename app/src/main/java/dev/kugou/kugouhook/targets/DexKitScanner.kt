@@ -125,6 +125,9 @@ internal object DexKitScanner {
                 scanUniqueStringMethod(bridge, FX_NOTIFICATION_SHOW_ANCHOR)
                     ?.takeIf { it.paramTypes.size == 3 }
             }
+            val perfModeGuideRender = query("perfModeGuideRender", log) {
+                scanPerfModeGuideRender(bridge)
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -171,7 +174,8 @@ internal object DexKitScanner {
                 listenPromptBindMethod = listenPromptBind,
                 updateManagerClass = updateManagerClass,
                 singerDetailViewClass = singerDetailViewClass,
-                fxNotificationShowMethod = fxNotificationShow
+                fxNotificationShowMethod = fxNotificationShow,
+                perfModeGuideRenderMethod = perfModeGuideRender
             )
         }
 
@@ -625,6 +629,28 @@ internal object DexKitScanner {
             FindMethod.create().matcher(MethodMatcher.create().usingStrings(anchor))
         ).singleOrNull()
 
+    /**
+     * 首页「听歌性能模式」引导条渲染入口。
+     *
+     * 锚点串 `"关闭提示"` 是关闭按钮的 contentDescription 默认值，但它同时是若干埋点长串的子串，
+     * 所以必须用 `StringMatchType.Equals` 精确匹配；再限定在 `com.kugou.android.app.performance`
+     * 包内、非静态、返回 `void` 且第 2 参为 `boolean`，避免宿主新增同类文案后撞车。
+     */
+    private fun scanPerfModeGuideRender(bridge: DexKitBridge): MethodRef? =
+        bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(PERF_MODE_PACKAGE)
+                .matcher(
+                    MethodMatcher.create()
+                        .usingStrings(listOf(PERF_MODE_GUIDE_ANCHOR), StringMatchType.Equals)
+                        .returnType("void")
+                        .paramCount(2)
+                )
+        ).filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.paramTypeNames.getOrNull(1) == "boolean"
+        }.singleOrNull()?.toRef()
+
     private fun scanUniqueStringMethod(bridge: DexKitBridge, anchor: String): MethodRef? =
         scanUniqueStringMethodData(bridge, anchor)?.toRef()
 
@@ -662,6 +688,10 @@ internal object DexKitScanner {
     private const val UPGRADE_PACKAGE = "com.kugou.version.upgrade"
     private const val SINGER_DETAIL_VIEW_PACKAGE = "com.kugou.android.netmusic.bills.singer.detail.ui.view"
     private const val FX_NOTIFICATION_SHOW_ANCHOR = "tryShow,  but beyondShowTimes"
+
+    /** 20.9.2 起新增的首页「听歌性能模式」引导条：未混淆包名与关闭按钮的 contentDescription 默认值。 */
+    private const val PERF_MODE_PACKAGE = "com.kugou.android.app.performance"
+    private const val PERF_MODE_GUIDE_ANCHOR = "关闭提示"
 
     private fun MethodData.toRef(): MethodRef =
         MethodRef(declaredClassName, methodName, paramTypeNames)

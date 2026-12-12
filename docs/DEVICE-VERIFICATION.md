@@ -1711,3 +1711,23 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
 改之前第二位是 `pushtips(5/6000s)`——动态任务卡片只有 1800，排在所有阶梯任务之后，
 永远不会被选中。`left=94239s` 远高于 `THRESHOLD_SECONDS=900`，本次没有任何提交，
 `used` 保持 `1/10`。
+
+## 首页「听歌性能模式」引导条清除（2026-12-12，宿主 20.9.4 / 20949）
+
+- **定位**（`rust_ASC`，20.9.4 base.apk）：
+  - `findrefs string "手机电量低，开启省电模式延长听歌时间"` → `com.kugou.android.app.performance.d#q(d0$b)`；
+  - `findrefs method q --class ...performance.d` → 唯一调用方 `PerformanceModeHomeController#y`；
+  - `findrefs type ...PerformanceModeHomeController` → 唯一构造点 `TingRecMainFragment#KV(LinearLayout)`，容器 id `0x7f0ab21e`（`onViewCreated` 里 `findViewById` 后传入）。
+  - 该模块只在 20.9.2 / 20.9.4 存在：`listclass --prefix com.kugou.android.app.performance.PerformanceMode` 在 20.6.4、20.8.8 上无结果。
+- **实现**：`PerformanceGuideBannerFeature`（hook ID `home.performanceGuide`）在 `y(d0$b, boolean)` 入口前置返回。
+  - 该方法是这条引导唯一的渲染入口，内部才做 `removeAllViews` / `setVisibility(0)` / 塞 TextView+按钮+关闭图标；
+  - 容器只服务这条引导，宿主 `TingRecMainFragment#FZ` 按它的 `getVisibility()==0` 算吸顶偏移，保持 GONE 后不留空隙、不影响列表滚动位置；
+  - 省电/守护/弱网模式状态机与 `PerformanceModeSettingFragment`（另由「设置」「音质选择弹窗」独立进入）都不动。
+- **锚点踩坑（实测）**：`"关闭提示"` 同时是若干埋点长串的子串，`usingStrings` 默认按子串匹配，第一次扫描结果为
+  `dexkit query 'perfModeGuideRender' unresolved`、`resolved=41/42`；改为 `StringMatchType.Equals` + `returnType("void")` + `paramCount(2)` 后：
+  - `symbol scan finished: source=dexkit resolved=42/42 scanMs=3656`
+  - `hook installed: home.performanceGuide -> com.kugou.android.app.performance.PerformanceModeHomeController#y`
+  - `host baseline updated (baseline=20949 32 features): features=30/30 enabled (disabled=4)`
+  - `install summary: hooks installed=83 skipped=0`
+- **验证边界（如实记录）**：该条的触发条件是电量/温度/网络阈值，本机不满足，**没有做真机视觉复现**。已确认的是
+  符号解析、hook 安装、冷启动无 `REGRESSION` / 无 `defer hook` 残留，以及该入口是唯一渲染点；用户实机确认界面无异常。

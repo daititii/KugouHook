@@ -265,7 +265,7 @@ class AutoClaimFeature : Feature {
             }
             .distinctBy { it.id }
             .sortedWith(
-                // 谁预期给得多谁先试；**预约相同时把动态任务排后面**。
+                // 谁预期给得多谁先试；**预期相同时把动态任务排后面**。
                 // h5_task 每天只有一次（`total_number=1`），用完就 `30031`，
                 // 而 `ImportPlaylist` 这类单值大额任务不稀缺。
                 // 两者的预期实发都是 86400，让不稀缺的先上，稀缺的留作下位。

@@ -57,20 +57,21 @@ class SymbolCacheStoreTest {
             listenPromptBindMethod = method("listenPromptBind"),
             updateManagerClass = "example.UpdateManager",
             singerDetailViewClass = "example.SingerDetailView",
-            fxNotificationShowMethod = method("fxNotificationShow")
+            fxNotificationShowMethod = method("fxNotificationShow"),
+            perfModeGuideRenderMethod = method("perfModeGuideRender")
         )
 
         val restored = ResolvedSymbols.fromJson(original.toJson())
 
         assertEquals(original, restored)
-        assertEquals(41, restored?.resolvedCount())
-        assertEquals(41, restored?.totalCount())
+        assertEquals(42, restored?.resolvedCount())
+        assertEquals(42, restored?.totalCount())
     }
 
     @Test
     fun symbolInventoryDrivesResolvedAndTotalCounts() {
         val empty = ResolvedSymbols.empty()
-        assertEquals(41, empty.totalCount())
+        assertEquals(42, empty.totalCount())
         assertEquals(0, empty.resolvedCount())
 
         val partial = empty.copy(

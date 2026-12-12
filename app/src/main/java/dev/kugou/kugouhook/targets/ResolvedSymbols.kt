@@ -150,7 +150,9 @@ data class ResolvedSymbols(
     /** 歌手页轮播详情视图类名（`...singer.detail.ui.view.c`）。 */
     val singerDetailViewClass: String? = null,
     /** 全局顶部浮层通知入口（`FxNotificationMsgPresenter#u(FxShowBean, RequestManager, long)`）。 */
-    val fxNotificationShowMethod: MethodRef? = null
+    val fxNotificationShowMethod: MethodRef? = null,
+    /** 首页「听歌性能模式」引导条渲染入口（`PerformanceModeHomeController#y(d0$b, boolean)`，按 `"关闭提示"` 定位）。 */
+    val perfModeGuideRenderMethod: MethodRef? = null
 ) {
     /** 单一符号清单：汇总与完整度统计均由这份清单派生。 */
     private fun catalogValues(): List<Any?> = listOf(
@@ -194,7 +196,8 @@ data class ResolvedSymbols(
         listenPromptBindMethod,
         updateManagerClass?.takeIf { it.isNotEmpty() },
         singerDetailViewClass?.takeIf { it.isNotEmpty() },
-        fxNotificationShowMethod
+        fxNotificationShowMethod,
+        perfModeGuideRenderMethod
     )
 
     fun resolvedCount(): Int = catalogValues().count { it != null }
@@ -243,7 +246,8 @@ data class ResolvedSymbols(
             queueBannerUpdateMethod,
             playbarTrialMethod,
             listenPromptBindMethod,
-            fxNotificationShowMethod
+            fxNotificationShowMethod,
+            perfModeGuideRenderMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
 
@@ -310,10 +314,11 @@ data class ResolvedSymbols(
         if (updateManagerClass != null) put("updateManagerClass", updateManagerClass)
         if (singerDetailViewClass != null) put("singerDetailViewClass", singerDetailViewClass)
         if (fxNotificationShowMethod != null) put("fxNotificationShowMethod", fxNotificationShowMethod.toJson())
+        if (perfModeGuideRenderMethod != null) put("perfModeGuideRenderMethod", perfModeGuideRenderMethod.toJson())
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 9
+        const val SCHEMA_VERSION = 10
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -386,6 +391,7 @@ data class ResolvedSymbols(
                     updateManagerClass = obj.optString("updateManagerClass", "").takeIf { it.isNotEmpty() },
                     singerDetailViewClass = obj.optString("singerDetailViewClass", "").takeIf { it.isNotEmpty() },
                     fxNotificationShowMethod = MethodRef.fromJson(obj.optJSONObject("fxNotificationShowMethod")),
+                    perfModeGuideRenderMethod = MethodRef.fromJson(obj.optJSONObject("perfModeGuideRenderMethod")),
                 )
             }.getOrNull()
         }
