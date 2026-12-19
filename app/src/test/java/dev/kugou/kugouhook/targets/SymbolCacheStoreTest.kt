@@ -58,20 +58,21 @@ class SymbolCacheStoreTest {
             updateManagerClass = "example.UpdateManager",
             singerDetailViewClass = "example.SingerDetailView",
             fxNotificationShowMethod = method("fxNotificationShow"),
-            perfModeGuideRenderMethod = method("perfModeGuideRender")
+            perfModeGuideRenderMethod = method("perfModeGuideRender"),
+            tabCustomTabsFilterMethod = method("tabCustomTabsFilter")
         )
 
         val restored = ResolvedSymbols.fromJson(original.toJson())
 
         assertEquals(original, restored)
-        assertEquals(42, restored?.resolvedCount())
-        assertEquals(42, restored?.totalCount())
+        assertEquals(43, restored?.resolvedCount())
+        assertEquals(43, restored?.totalCount())
     }
 
     @Test
     fun symbolInventoryDrivesResolvedAndTotalCounts() {
         val empty = ResolvedSymbols.empty()
-        assertEquals(42, empty.totalCount())
+        assertEquals(43, empty.totalCount())
         assertEquals(0, empty.resolvedCount())
 
         val partial = empty.copy(

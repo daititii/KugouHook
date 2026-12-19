@@ -37,6 +37,7 @@
 - 播放页歌曲/歌手勋章星环弹出动画（保持原铃铛按钮可用，不再在功能栏上方弹出旋转勋章）
 - 应用内顶部悬浮推广通知条（`notifikation_bar` / `FxNotificationViewV2` 现金红包与 VIP/直播导流卡片，保留私聊、导入歌单完成、AIK 创作发行通知）
 - 首页搜索框下方的「听歌性能模式」引导条（电量低/过热/弱网触发的「立即开启」条，以及开启后的「已开启…」状态条；省电/守护模式本身与设置页入口不受影响）
+- 首页顶部栏目不再被服务端下发重新加回：在栏目设置里隐藏过的栏目（如「短剧」）下拉刷新后仍保持隐藏，设置页里正常的增删入口不受影响
 - 其余 10 个已登记广告位的兜底屏蔽：播放页横幅 / 链接卡（`play_banner` / `playpage_link`）、CPM 全屏弹窗（`mobile_window`）、悬浮挂件与播放栏宠物（`multi_page_pendant` / `multi_page_pendant_playbar_pet`）、首页金刚位与歌单运营位（`home_kingkong` / `home_op_list`）、「我的」页任务中心入口与运营链接（`task_center_entrance` / `mine_link`），以及底部网赚/VIP tab（`mobile_bottom_tab`）
 
 播放行为不变：会员歌曲仍按酷狗原有逻辑试听或跳转。

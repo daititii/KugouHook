@@ -1731,3 +1731,58 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
   - `install summary: hooks installed=83 skipped=0`
 - **验证边界（如实记录）**：该条的触发条件是电量/温度/网络阈值，本机不满足，**没有做真机视觉复现**。已确认的是
   符号解析、hook 安装、冷启动无 `REGRESSION` / 无 `defer hook` 残留，以及该入口是唯一渲染点；用户实机确认界面无异常。
+
+## 首页顶部栏目被服务端重新加回：定位与防回写（2026-12-19，20.9.4 / 20949）
+
+### 现场定位（Frida attach + rust_ASC）
+
+- 首页冷启动后顶部显示「推荐」「短剧」两个栏目。`TingTabManager.g` = 推荐 703、短剧 981；
+  `i` = 推荐 703 / K歌 989 / 短剧 981；`f` = 32 条。
+- 下拉刷新（`input swipe 720 900 720 2200 400`）后抓到 `TingTabManager.R1(TingTabResponse)` ← `jr0.i.V` ← rx；
+  R1 的响应 `data.d()` 32 条（其中 `is_custom=1` 的为 703 / 989 / 981）→
+  `c2(p10=true, p12=false, p9=32条, p11=[推荐 703, K歌 989, 短剧 981])` →
+  `Z1(src="full_config_save", p11=TRUE, p12=null, list=[推荐 703, K歌 989, 短剧 981])`，随后 `user_ting_tag` 被重写。
+- 静态（`rust_ASC getclass`）：`R1` 的 v20 分支 `v3_3 = p2()`（`p2() = c1() || F0()`；Frida 实测 `p2()=true`、`F0()=true`）
+  → `v10_9 = s0.b(v0_4, v3_3)` → 结果非空且含 `isCustom∈{1,2}` → `response_custom` → `d2` → `c2` → `S1` → `w1` → `Z1("full_config_save")`。
+  `s0.b` 的语义：isCustom 1/2 的列表非空时无视 preserve 直接返回它；空时 `preserve ? emptyList : status==1 列表`。
+- 响应来自首页 KingKong 聚合的 `tingTabResponse`：`jr0.i.U(int, TingTabResponse)` 把 p5 走 rx（`jr0.i.V`）→ `R1`；
+  不是用户主动操作，也不是模块触发的。`full_config_save` 是 `TingTabManager.S1` 里的唯一字面量（`findrefs string` 全 DEX 唯一命中），
+  `s0.b` 全 DEX 只有 `TingTabManager.R1` 调用。
+- 另一条 `merge_save`：21:49:27 冷启动抓到 `Z1(src="merge_save", p11=null, p12=null)` ← `a2` ← `v2` ← `u2` ←
+  `KG11TingMainFragment.onEventMainThread` ← EventBus ← `qj5.l0.g` ← `RewardAdFreeListenRecordManager$s0.a`，
+  代码里 p11 为 null 时走 keep-local（`w1(v4_21, v6_14, p11=n0(), p2()=true)`），保留的是本地 `i` 列表；
+  `R1 → c2 → S1 → Z1("full_config_save")` 那条才会被服务端响应改写，两者不是同一条。
+
+### 实现
+
+- 新增 `HomeTabCustomGuardFeature`（`id=home-tab-custom-guard`，hook `home.tabCustomGuard`）；
+  DexKit 第 43 个符号 `tabCustomTabsFilterMethod`：`com.kugou.android.app.tabting.x.manager` 包内唯一
+  `(List, boolean) → List` 的静态方法（20.9.2 / 20.9.4 都是 `s0#b`；全 APK 同签名 26 个，包内 1 个）。
+  `SCHEMA_VERSION` 10→11，符号清单 42→43，单测计数同步改 43。
+- hook 只在 `customized=true`（第二参）且原函数结果非空时返回空 `ArrayList`：R1 落到自己的
+  `defer_to_full_config` 分支，不调用 c2/S1/Z1，不写 `user_ting_tag`，不改 g/i。
+  `customized=false` 或原结果本为空时原样 `proceed`；设置页自己的增删走 `f2/g2 → e2 → Z1`，不经过该函数。
+- 已知代价：该响应分支提前 return 后本轮全量列表 `f` 不随响应刷新（与宿主自己 defer 时一致）。
+
+### 真机验收（Debug → Release）
+
+- 装 Debug 后冷启动（PID `33006` → 自动重启为 `33784`）：
+  - `symbols: source=pending resolved=0/43` → `install summary: hooks installed=44 skipped=0 deferred=32 (symbol scan pending)`
+  - `symbol scan finished: source=dexkit resolved=43/43 scanMs=4790; restarting host once`
+  - `symbols: source=cache resolved=43/43 scanMs=4790` → `hook installed: home.tabCustomGuard -> com.kugou.android.app.tabting.x.manager.s0#b`
+  - `host baseline updated (baseline=20949 34 features): features=32/32 enabled (disabled=4)`、
+    `install summary: hooks installed=85 skipped=0`；无 `REGRESSION`、无 `lost`。
+- 启动后实测命中：`kept edited home tabs: skipped 3 server custom tab(s)`（22:13:32.680、22:13:33.858）。
+- 复现验收（Frida 调 `TingTabManager.f2(去掉 shortmovie 的列表, "frida_verify_hide")`，与设置页保存同一个方法）：
+  - `k0()` 由 `recommend,shortmovie` 变为 `recommend`；随后 `g=[recommend]`（1 条）、`i=[recommend, ksongnew]`（2 条）。
+  - 再做同样下拉刷新：日志 `kept edited home tabs: skipped 2 server custom tab(s)`（22:15:31.638）；
+    `g` 仍为 `[recommend]`、`i` 仍为 `[recommend, ksongnew]`，`shortmovie` 没有回到 `g/i`；`f` 仍为 32 条（只是顺序变了）。
+  - 截图（1440×3200）顶部只剩「推荐」一个栏目，没有「短剧」。Debug 会话期间进程 PID `33784` 未变，
+    `logcat -b crash` 无 21:00 之后的条目。
+- 装最终 Release（`lastUpdateTime=2026-12-19 22:17:01`，versionCode 11）后冷启动（PID `36170`）：
+  - `flags: ... file=[reward.autoClaim=1]`（设备 `cache/kugouhook.flags` 只有这一项，无 `kugouhook.audit`）
+  - `symbols: source=cache resolved=43/43 scanMs=4790` → `hook installed: home.tabCustomGuard -> ...s0#b`
+  - `host baseline updated (baseline=20949 34 features): features=32/32 enabled (disabled=4)`、
+    `install summary: hooks installed=85 skipped=0`，随后 `kept edited home tabs: skipped 2 server custom tab(s)`
+    两次（22:17:04.920、22:17:05.641）。
+  - 冷启动后 `g=[recommend]`、`i=[recommend, ksongnew]`，被隐藏的「短剧」保持隐藏。

@@ -152,7 +152,9 @@ data class ResolvedSymbols(
     /** 全局顶部浮层通知入口（`FxNotificationMsgPresenter#u(FxShowBean, RequestManager, long)`）。 */
     val fxNotificationShowMethod: MethodRef? = null,
     /** 首页「听歌性能模式」引导条渲染入口（`PerformanceModeHomeController#y(d0$b, boolean)`，按 `"关闭提示"` 定位）。 */
-    val perfModeGuideRenderMethod: MethodRef? = null
+    val perfModeGuideRenderMethod: MethodRef? = null,
+    /** 首页顶部栏目响应筛选函数（`...tabting.x.manager.s0#b(List, boolean)`，`TingTabManager.R1` 据此决定是否采用服务端 is_custom 列表）。 */
+    val tabCustomTabsFilterMethod: MethodRef? = null
 ) {
     /** 单一符号清单：汇总与完整度统计均由这份清单派生。 */
     private fun catalogValues(): List<Any?> = listOf(
@@ -197,7 +199,8 @@ data class ResolvedSymbols(
         updateManagerClass?.takeIf { it.isNotEmpty() },
         singerDetailViewClass?.takeIf { it.isNotEmpty() },
         fxNotificationShowMethod,
-        perfModeGuideRenderMethod
+        perfModeGuideRenderMethod,
+        tabCustomTabsFilterMethod
     )
 
     fun resolvedCount(): Int = catalogValues().count { it != null }
@@ -247,7 +250,8 @@ data class ResolvedSymbols(
             playbarTrialMethod,
             listenPromptBindMethod,
             fxNotificationShowMethod,
-            perfModeGuideRenderMethod
+            perfModeGuideRenderMethod,
+            tabCustomTabsFilterMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
 
@@ -315,10 +319,11 @@ data class ResolvedSymbols(
         if (singerDetailViewClass != null) put("singerDetailViewClass", singerDetailViewClass)
         if (fxNotificationShowMethod != null) put("fxNotificationShowMethod", fxNotificationShowMethod.toJson())
         if (perfModeGuideRenderMethod != null) put("perfModeGuideRenderMethod", perfModeGuideRenderMethod.toJson())
+        if (tabCustomTabsFilterMethod != null) put("tabCustomTabsFilterMethod", tabCustomTabsFilterMethod.toJson())
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 10
+        const val SCHEMA_VERSION = 11
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -392,6 +397,7 @@ data class ResolvedSymbols(
                     singerDetailViewClass = obj.optString("singerDetailViewClass", "").takeIf { it.isNotEmpty() },
                     fxNotificationShowMethod = MethodRef.fromJson(obj.optJSONObject("fxNotificationShowMethod")),
                     perfModeGuideRenderMethod = MethodRef.fromJson(obj.optJSONObject("perfModeGuideRenderMethod")),
+                    tabCustomTabsFilterMethod = MethodRef.fromJson(obj.optJSONObject("tabCustomTabsFilterMethod")),
                 )
             }.getOrNull()
         }

@@ -128,6 +128,9 @@ internal object DexKitScanner {
             val perfModeGuideRender = query("perfModeGuideRender", log) {
                 scanPerfModeGuideRender(bridge)
             }
+            val tabCustomTabsFilter = query("tabCustomTabsFilter", log) {
+                scanTabCustomTabsFilter(bridge)
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -175,7 +178,8 @@ internal object DexKitScanner {
                 updateManagerClass = updateManagerClass,
                 singerDetailViewClass = singerDetailViewClass,
                 fxNotificationShowMethod = fxNotificationShow,
-                perfModeGuideRenderMethod = perfModeGuideRender
+                perfModeGuideRenderMethod = perfModeGuideRender,
+                tabCustomTabsFilterMethod = tabCustomTabsFilter
             )
         }
 
@@ -654,6 +658,28 @@ internal object DexKitScanner {
     private fun scanUniqueStringMethod(bridge: DexKitBridge, anchor: String): MethodRef? =
         scanUniqueStringMethodData(bridge, anchor)?.toRef()
 
+    /**
+     * 首页顶部栏目「服务端 is_custom 列表」筛选函数（20.9.4 `...tabting.x.manager.s0#b(List, boolean)`）。
+     *
+     * 无稳定字符串可锚：`TingTabManager.R1` 的 v20 分支把响应栏目列表和「用户是否已自定义」
+     * 传给这个纯函数，按 isCustom∈{1,2} / status==1 挑出可写回的栏目。全 APK 里 `(List, boolean)
+     * → List` 的方法有 26 个，但在 `...tabting.x.manager` 包内只有这一个（且全 DEX 只有 R1 调用它）。
+     */
+    private fun scanTabCustomTabsFilter(bridge: DexKitBridge): MethodRef? =
+        bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(TAB_CONFIG_MANAGER_PACKAGE)
+                .matcher(
+                    MethodMatcher.create()
+                        .returnType("java.util.List")
+                        .paramCount(2)
+                )
+        ).filter { m ->
+            Modifier.isStatic(m.modifiers) &&
+                m.returnTypeName == "java.util.List" &&
+                m.paramTypeNames == listOf("java.util.List", "boolean")
+        }.singleOrNull()?.toRef()
+
     /** 以下锚点均在 20.6.4 / 20.8.8 两个 APK 上实测唯一（20.8.8 新增特性除外）。 */
     private const val HEADER_LAYOUT_CLASS = "com.kugou.android.app.newtingtab.widget.TingRecCardHeaderLayout"
     private const val FREE_LISTEN_TEXT = "免费听"
@@ -692,6 +718,9 @@ internal object DexKitScanner {
     /** 20.9.2 起新增的首页「听歌性能模式」引导条：未混淆包名与关闭按钮的 contentDescription 默认值。 */
     private const val PERF_MODE_PACKAGE = "com.kugou.android.app.performance"
     private const val PERF_MODE_GUIDE_ANCHOR = "关闭提示"
+
+    /** 20.9.2 起新增的 v20 顶部栏目配置包（`TingTabManager`、`s0` 等）。 */
+    private const val TAB_CONFIG_MANAGER_PACKAGE = "com.kugou.android.app.tabting.x.manager"
 
     private fun MethodData.toRef(): MethodRef =
         MethodRef(declaredClassName, methodName, paramTypeNames)
