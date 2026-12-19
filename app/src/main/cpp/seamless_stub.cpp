@@ -36,7 +36,7 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeRearmKeepingRing(JN
 
 JNIEXPORT void JNICALL
 Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeArmCapture(
-    JNIEnv*, jclass, jlong, jlong, jint
+    JNIEnv*, jclass, jlong, jlong, jlong, jint
 ) {}
 
 JNIEXPORT jboolean JNICALL

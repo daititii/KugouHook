@@ -74,7 +74,7 @@ app/src/main/
 - **四态状态机**：
   1. `MODE_PASSTHROUGH`：无锁原子快路径，零开销透传；
   2. `MODE_RECORDING`：流式写原始 PCM 至 `<cache>/seamless/rec_live.pcm`（防大内存 OOM，10 分钟上限）；自动识别 `int16`/`float32`；检测 >250ms PTS 跳变重置缓冲，并在曲尾回绕至 `pts < 2s` 时立即封存文件；
-  3. `MODE_ARMED_CAPTURE`：等待 `pts` 进入 `[A, A+500ms]` 后锁定当前 `CacheAudioOutput*` 实例并连续拷贝 `[A..B]` 至内存 `ringBuf`（上限 300 秒），到达 `[B, B+2s]` 切入 `MODE_LOOPING`；
+  3. `MODE_ARMED_CAPTURE`：等待 `pts` 跨越 `A` 点时按**精确采样帧偏移拆包**（前段维护 15ms `preRoll` 滚窗，后段作为 `ringBuf` 起点），锁定当前 `CacheAudioOutput*` 实例并按 `loopfinder` 给出的精确 `endFrame - startFrame` 字节数蓄水（上限 300 秒，免疫解码器包 PTS 抖动）；抵达精确 `B` 点拆包时，将 15ms `preRoll` 按 Hann 余弦权重烘焙至 `ringBuf` 尾部，并按跨越包切点位置对首次 B→A 跳变做前向或后向余弦淡化，同时从 `ringBuf[0..]` 零溢出接续当前包剩余字节切入 `MODE_LOOPING`；
   4. `MODE_LOOPING`：**直接绕过 `orig()`**，从 `ringBuf` 现分配 `8192` 字节包返回并写单调递增虚拟 PTS。原文件解码器冻结在 `B` 点不推进，既彻底消除原曲 EOF 重填导致的播放中间卡顿，又使得有限次数循环结束切回 `PASSTHROUGH` 时能无缝续播 `B → 尾奏`。
 
 ### 3.3 SQLite 元数据表（`<hostDataDir>/databases/kugouhook_seamless.db`）
@@ -94,6 +94,7 @@ app/src/main/
 | 长时间循环中每隔原曲总长出现偶发卡顿 | `MODE_LOOPING` 仍调 `orig()`，底层解码器每到原曲 EOF 触发 seek/flush/重填 | `MODE_LOOPING` 完全绕过 `orig()`，自行 `::operator new(8192)` 供包；关闭循环时再按显示进度 `seekTo` 续播 |
 | 循环按钮着色被宿主皮肤刷掉 / 入环不变绿 | 宿主频繁刷新图标 drawable，且后台 `onCompletion` 静默改态未广播 | 改用 `ViewOverlay` 独立圆点 + `invalidate()`；`:support` 守望线程（400ms）实时推送 `ARMED→CAPTURING→LOOPING→OUTRO` 状态，UI 每次 attach/刷新节流回查 |
 | 长 OST 循环段（如 132.6s）被截断 | `kMaxRingSeconds` 原为 120s | 放宽至 300s（5 分钟） |
+| B→A 折返时稳定复现爆音（click/pop） | 旧蓄水按整包（23~46ms）截断破坏 `loopfinder` 采样级相位对齐，且首尾硬切无波形过渡 | A/B 跨越包按采样帧精确切分并按 `endFrame - startFrame` 严格定长；将 A 前 15ms `preRoll` 按 Hann 余弦淡化烘焙进 `ringBuf` 尾部（实时蓄水与文件预加载均覆盖），首跳跨越包按 `take` 与 `rem` 较长侧自动选前向/后向余弦淡化，彻底消除首跳与后续所有折返爆音 |
 
 ---
 

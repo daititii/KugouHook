@@ -264,7 +264,7 @@ internal object SeamlessNativeBridge {
     external fun nativeRearmKeepingRing()
 
     @JvmStatic
-    external fun nativeArmCapture(ptsAUs: Long, ptsBUs: Long, sampleRate: Int)
+    external fun nativeArmCapture(ptsAUs: Long, ptsBUs: Long, loopFrames: Long, sampleRate: Int)
 
     @JvmStatic
     external fun nativeLoadRingFromFile(

@@ -630,7 +630,12 @@ internal class SeamlessSupportController(
                             activePtsAMs = best.ptsAUs / 1000L
                             activePtsBMs = best.ptsBUs / 1000L
                             if (!loadedDirect) {
-                                SeamlessNativeBridge.nativeArmCapture(best.ptsAUs, best.ptsBUs, sampleRate)
+                                SeamlessNativeBridge.nativeArmCapture(
+                                    best.ptsAUs,
+                                    best.ptsBUs,
+                                    (best.endFrame - best.startFrame).coerceAtLeast(0L),
+                                    sampleRate
+                                )
                             }
                             setPlayerLoop(if (globalLoopCount == 0) -1 else 0)
                             state = SeamlessIpc.STATE_ARMED
@@ -664,7 +669,12 @@ internal class SeamlessSupportController(
                         activePtsAMs = best.ptsAUs / 1000L
                         activePtsBMs = best.ptsBUs / 1000L
                         if (!loadedDirect) {
-                            SeamlessNativeBridge.nativeArmCapture(best.ptsAUs, best.ptsBUs, sampleRate)
+                            SeamlessNativeBridge.nativeArmCapture(
+                                best.ptsAUs,
+                                best.ptsBUs,
+                                (best.endFrame - best.startFrame).coerceAtLeast(0L),
+                                sampleRate
+                            )
                         }
                         setPlayerLoop(if (globalLoopCount == 0) -1 else 0)
                         state = SeamlessIpc.STATE_ARMED
@@ -788,7 +798,12 @@ internal class SeamlessSupportController(
             passiveRecording = false
             SeamlessNativeBridge.nativeSetMaxLoopWraps(globalLoopCount)
             setPlayerLoop(if (globalLoopCount == 0) -1 else 0)
-            SeamlessNativeBridge.nativeArmCapture(cand.ptsAUs, cand.ptsBUs, record.sampleRate)
+            SeamlessNativeBridge.nativeArmCapture(
+                cand.ptsAUs,
+                cand.ptsBUs,
+                (cand.endFrame - cand.startFrame).coerceAtLeast(0L),
+                record.sampleRate
+            )
             state = SeamlessIpc.STATE_ARMED
             lastMessage = msg
         }
