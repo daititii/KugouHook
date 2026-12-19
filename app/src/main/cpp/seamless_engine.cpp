@@ -93,6 +93,8 @@ struct EngineState {
     bool captureStarted = false;
     void* captureSelf = nullptr;
     int64_t captureExpectedNextPtsUs = 0;
+    int64_t preRollExpectedNextPtsUs = 0;
+    bool preRollHasPrevPts = false;
     std::vector<uint8_t> preRollBuf; // rolling 15ms audio right before point A
     std::vector<uint8_t> ringBuf;
 
@@ -276,6 +278,16 @@ void updateFormatLocked(const uint8_t* rv, int32_t len, int64_t pts, int sr) {
             if (gState.mode == kModeRecording && gState.recFrames > 0) {
                 const int64_t prevBytes = gState.recFrames * kChannels * gState.bytesPerSample;
                 gState.recFrames = prevBytes / (kChannels * detected);
+            } else if (gState.mode == kModeArmedCapture && !gState.ringPreloaded) {
+                gState.preRollBuf.clear();
+                gState.preRollHasPrevPts = false;
+                gState.ringBuf.clear();
+                gState.captureStarted = false;
+                gState.captureSelf = nullptr;
+                gState.captureExpectedNextPtsUs = 0;
+                gCaptureActive.store(false, std::memory_order_release);
+                gMissedA.store(pts > gState.targetPtsAUs + 500000, std::memory_order_release);
+                LOGI("format corrected during ARMED_CAPTURE -> cleared preRoll/ring & reset capture");
             }
             gState.bytesPerSample = detected;
         }
@@ -653,7 +665,6 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
     }
 
     if (mode == kModeArmedCapture) {
-        const size_t maxRingBytes = static_cast<size_t>(sr) * bytesPerFrame * kMaxRingSeconds;
         const size_t minRingBytes = static_cast<size_t>(sr) * bytesPerFrame / 2; // 0.5s
         const size_t xfBytes = static_cast<size_t>((static_cast<int64_t>(sr) * kCrossfadeMs) / 1000) *
             static_cast<size_t>(bytesPerFrame);
@@ -667,22 +678,33 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
         }
 
         if (!gState.ringPreloaded) {
-            // Compute exact target ring byte size from loopfinder's frame delta (immune to PTS jitter)
-            size_t targetRingBytes = 0;
+            // Compute exact target ring byte size from loopfinder's frame delta (clamp frames before multiply)
+            const int64_t maxRingFrames = static_cast<int64_t>(sr) * kMaxRingSeconds;
+            int64_t targetFrames = 0;
             if (gState.targetLoopFrames > 0) {
-                targetRingBytes = static_cast<size_t>(gState.targetLoopFrames) * static_cast<size_t>(bytesPerFrame);
+                targetFrames = std::min(gState.targetLoopFrames, maxRingFrames);
             } else if (gState.targetPtsBUs > gState.targetPtsAUs) {
-                const int64_t estFrames = ((gState.targetPtsBUs - gState.targetPtsAUs) * sr) / 1000000;
-                targetRingBytes = static_cast<size_t>(estFrames) * static_cast<size_t>(bytesPerFrame);
+                const int64_t diffUs = gState.targetPtsBUs - gState.targetPtsAUs;
+                const double estFramesD = (static_cast<double>(diffUs) * static_cast<double>(sr)) / 1000000.0;
+                targetFrames = (estFramesD >= static_cast<double>(maxRingFrames))
+                    ? maxRingFrames
+                    : static_cast<int64_t>(estFramesD);
             }
-            if (targetRingBytes > maxRingBytes) {
-                targetRingBytes = maxRingBytes - (maxRingBytes % static_cast<size_t>(bytesPerFrame));
-            }
+            const size_t targetRingBytes = (targetFrames > 0)
+                ? static_cast<size_t>(targetFrames) * static_cast<size_t>(bytesPerFrame)
+                : 0;
 
             if (!gState.captureStarted) {
+                if (gState.preRollHasPrevPts &&
+                    std::llabs(pts - gState.preRollExpectedNextPtsUs) > kSeekThresholdUs) {
+                    gState.preRollBuf.clear();
+                    gState.preRollHasPrevPts = false;
+                }
                 if (pktEndUs <= gState.targetPtsAUs) {
                     // Entirely before A -> feed rolling 15ms pre-roll buffer
                     appendPreRoll(gState.preRollBuf, rv, static_cast<size_t>(len), xfBytes);
+                    gState.preRollExpectedNextPtsUs = pktEndUs;
+                    gState.preRollHasPrevPts = true;
                     gMissedA.store(false, std::memory_order_release);
                     return rv;
                 }
@@ -697,6 +719,7 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                     if (cutBytes > 0) {
                         appendPreRoll(gState.preRollBuf, rv, cutBytes, xfBytes);
                     }
+                    gState.preRollHasPrevPts = false;
                     gState.captureStarted = true;
                     gState.captureSelf = self;
                     gState.captureExpectedNextPtsUs = pts;
@@ -720,6 +743,7 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                 }
                 if (pts > gState.targetPtsAUs && pts <= gState.targetPtsAUs + 500000) {
                     // Point A fell on/near packet boundary
+                    gState.preRollHasPrevPts = false;
                     gState.captureStarted = true;
                     gState.captureSelf = self;
                     gState.captureExpectedNextPtsUs = pts;
@@ -738,6 +762,8 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                     return rv;
                 }
                 // Already past A + 500ms without capturing
+                gState.preRollBuf.clear();
+                gState.preRollHasPrevPts = false;
                 gMissedA.store(true, std::memory_order_release);
                 return rv;
             }
@@ -754,6 +780,8 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                 gCaptureActive.store(false, std::memory_order_release);
                 gMissedA.store(false, std::memory_order_release);
                 appendPreRoll(gState.preRollBuf, rv, static_cast<size_t>(len), xfBytes);
+                gState.preRollExpectedNextPtsUs = pktEndUs;
+                gState.preRollHasPrevPts = true;
                 return rv;
             }
             const int64_t delta = pts - gState.captureExpectedNextPtsUs;
@@ -764,6 +792,7 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                      gState.ringBuf.size());
                 gState.ringBuf.clear();
                 gState.preRollBuf.clear();
+                gState.preRollHasPrevPts = false;
                 gState.captureStarted = false;
                 gState.captureSelf = nullptr;
                 gCaptureActive.store(false, std::memory_order_release);
@@ -789,6 +818,14 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
             }
 
             if (gState.ringBuf.size() < minRingBytes) {
+                LOGW("captured ring too short (%zu < %zu), resetting capture",
+                     gState.ringBuf.size(), minRingBytes);
+                gState.ringBuf.clear();
+                gState.preRollBuf.clear();
+                gState.preRollHasPrevPts = false;
+                gState.captureStarted = false;
+                gState.captureSelf = nullptr;
+                gCaptureActive.store(false, std::memory_order_release);
                 return rv;
             }
 
@@ -969,6 +1006,7 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeSetPassthrough(JNIE
     gState.loopSelf = nullptr;
     gState.preRollBuf.clear();
     gState.preRollBuf.shrink_to_fit();
+    gState.preRollHasPrevPts = false;
     gState.ringBuf.clear();
     gState.ringBuf.shrink_to_fit();
     gState.ringCursor = 0;
@@ -1089,6 +1127,8 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeArmCapture(
     gState.captureSelf = nullptr;
     gState.loopSelf = nullptr;
     gState.captureExpectedNextPtsUs = 0;
+    gState.preRollExpectedNextPtsUs = 0;
+    gState.preRollHasPrevPts = false;
     gState.preRollBuf.clear();
     gState.ringBuf.clear();
     gState.ringCursor = 0;
@@ -1131,12 +1171,12 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeLoadRingFromFile(
     const int bps = (bytesPerSample == 2) ? 2 : 4;
     const int bytesPerFrame = kChannels * bps;
     const int64_t frameCount = endFrame - startFrame;
-    const size_t maxBytes = static_cast<size_t>(sr) * bytesPerFrame * kMaxRingSeconds;
-    const size_t reqBytes = static_cast<size_t>(frameCount) * bytesPerFrame;
-    if (reqBytes == 0 || reqBytes > maxBytes) {
+    const int64_t maxFrames = static_cast<int64_t>(sr) * kMaxRingSeconds;
+    if (frameCount <= 0 || frameCount > maxFrames) {
         env->ReleaseStringUTFChars(jFilePath, path);
         return JNI_FALSE;
     }
+    const size_t reqBytes = static_cast<size_t>(frameCount) * static_cast<size_t>(bytesPerFrame);
 
     FILE* fp = std::fopen(path, "rb");
     env->ReleaseStringUTFChars(jFilePath, path);
@@ -1180,6 +1220,7 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeLoadRingFromFile(
     gState.targetPtsAUs = ptsAUs;
     gState.targetPtsBUs = ptsBUs;
     gState.targetLoopFrames = frameCount;
+    gState.preRollHasPrevPts = false;
     gState.preRollBuf = std::move(loadedPreRoll);
     gState.ringBuf = std::move(buf);
     gState.ringPreloaded = true;
