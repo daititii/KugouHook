@@ -29,8 +29,9 @@ Thumbs.db
 *.bak
 *.swp
 
-# 编辑器
+# 编辑器 / 本地索引
 .vscode/
+.codegraph/
 
 # 设备一次性采集：LSPosed 状态、日志导出、模块作用域等
 LSPosed_*/

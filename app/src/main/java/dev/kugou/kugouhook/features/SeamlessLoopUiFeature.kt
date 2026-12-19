@@ -98,8 +98,9 @@ class SeamlessLoopUiFeature : Feature {
     companion object {
         private const val CTRL_FUNC_VIEW_CLASS =
             "com.kugou.android.app.player.domain.func.view.CtrlFuncView"
-        private const val LISTENER_TAG_KEY = 0x534C4F50 // "SLOP"
-        private const val BADGE_TAG_KEY = 0x534C4244    // "SLBD"
+        private const val LISTENER_TAG_KEY = 0x534C4F50     // "SLOP"
+        private const val BADGE_TAG_KEY = 0x534C4244        // "SLBD"
+        private const val BADGE_LAYOUT_TAG_KEY = 0x534C424C // "SLBL"
         private val PLAY_MODE_DESCS = setOf(
             "单曲循环",
             "顺序播放",
@@ -220,6 +221,10 @@ class SeamlessLoopUiFeature : Feature {
     }
 
     private fun showControlPanel(context: Context, log: ModuleLog) {
+        val activity = context as? android.app.Activity
+        if (activity != null && (activity.isFinishing || activity.isDestroyed)) {
+            return
+        }
         runCatching {
             activePanel?.dialog?.dismiss()
             activePanel = null
@@ -658,7 +663,7 @@ class SeamlessLoopUiFeature : Feature {
 
                 val (pillText, pillFg, pillBg) = when (s.state) {
                     SeamlessIpc.STATE_LOOPING -> {
-                        val suffix = if (s.loopCount > 0) "${s.loopWraps + 1}/${s.loopCount}" else "∞ · ${s.loopWraps}次"
+                        val suffix = if (s.loopCount > 0) "${s.loopWraps + 1}/${s.loopCount}" else "∞ · 第${s.loopWraps + 1}次"
                         Triple("● 循环中 $suffix", COLOR_GREEN, COLOR_GREEN_BG)
                     }
                     SeamlessIpc.STATE_CAPTURING ->
@@ -719,7 +724,6 @@ class SeamlessLoopUiFeature : Feature {
             dialog.show()
         }.onFailure {
             log.warn("seamless: showControlPanel failed: ${it.message}")
-            sendCommand(context, SeamlessIpc.CMD_TOGGLE)
         }
     }
 
@@ -807,6 +811,11 @@ class SeamlessLoopUiFeature : Feature {
             else -> null
         }
 
+        val prevListener = btn.getTag(BADGE_LAYOUT_TAG_KEY) as? View.OnLayoutChangeListener
+        if (prevListener != null) {
+            btn.removeOnLayoutChangeListener(prevListener)
+            btn.setTag(BADGE_LAYOUT_TAG_KEY, null)
+        }
         val prev = btn.getTag(BADGE_TAG_KEY) as? GradientDrawable
         if (prev != null) {
             btn.overlay.remove(prev)
@@ -844,7 +853,7 @@ class SeamlessLoopUiFeature : Feature {
             btn.overlay.add(dot)
             btn.invalidate()
         } else {
-            btn.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            val listener = object : View.OnLayoutChangeListener {
                 override fun onLayoutChange(
                     v: View,
                     left: Int,
@@ -858,6 +867,9 @@ class SeamlessLoopUiFeature : Feature {
                 ) {
                     if (v.width > 0) {
                         v.removeOnLayoutChangeListener(this)
+                        if (v.getTag(BADGE_LAYOUT_TAG_KEY) === this) {
+                            v.setTag(BADGE_LAYOUT_TAG_KEY, null)
+                        }
                         if (v.getTag(BADGE_TAG_KEY) === dot) {
                             positionDot()
                             v.overlay.add(dot)
@@ -865,7 +877,9 @@ class SeamlessLoopUiFeature : Feature {
                         }
                     }
                 }
-            })
+            }
+            btn.setTag(BADGE_LAYOUT_TAG_KEY, listener)
+            btn.addOnLayoutChangeListener(listener)
         }
     }
 

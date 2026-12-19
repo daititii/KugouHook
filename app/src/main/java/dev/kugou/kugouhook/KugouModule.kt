@@ -302,9 +302,12 @@ class KugouModule : XposedModule() {
         log.statusFile = runCatching {
             File(dataDir, "cache/kugouhook-support.log")
         }.getOrNull()
-        log.info("=== KugouHook :support start (pid=${android.os.Process.myPid()}) ===")
-        val resolver = ClassResolver(param.classLoader, log)
         val flags = Flags(dataDir)
+        log.debugToFile = flags.enabled(Flags.LOG_DEBUG)
+        log.info("=== KugouHook :support start (pid=${android.os.Process.myPid()}) ===")
+        log.info("module: ${ModuleMeta.describe(this)}")
+        log.info("flags: ${flags.describe()}")
+        val resolver = ClassResolver(param.classLoader, log)
         val hm = HookManager(
             module = this,
             log = log,

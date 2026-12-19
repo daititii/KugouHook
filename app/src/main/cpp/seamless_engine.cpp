@@ -1,5 +1,6 @@
 #include "arm64_hook.h"
 
+#include <algorithm>
 #include <android/log.h>
 #include <atomic>
 #include <cmath>
@@ -113,6 +114,7 @@ std::atomic<bool> gLoopCompleted{false};
 kugou_seamless::Arm64InlineHook gQssHook;
 SampleRateFn gSampleRateFn = nullptr;
 
+std::mutex gLfMutex;
 void* gLfHandle = nullptr;
 LfAnalyzePcmFn gLfAnalyzePcm = nullptr;
 LfGetLastErrorFn gLfGetLastError = nullptr;
@@ -179,11 +181,11 @@ int elfIterateCallback(struct dl_phdr_info* info, size_t, void* data) {
         const auto* buckets = reinterpret_cast<const uint32_t*>(bloom + bloomSize);
         const auto* chains = buckets + nbuckets;
 
-        uint32_t maxSym = symoffset;
+        uint32_t maxSym = 0;
         for (uint32_t b = 0; b < nbuckets; ++b) {
             if (buckets[b] > maxSym) maxSym = buckets[b];
         }
-        if (maxSym >= symoffset) {
+        if (maxSym > 0 && maxSym >= symoffset) {
             uint32_t idx = maxSym;
             while ((chains[idx - symoffset] & 1u) == 0u) {
                 idx++;
@@ -565,7 +567,10 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                  sr,
                  gState.bytesPerSample,
                  self);
-            writeRingPacketLocked(rv, len, outPtsUs);
+            const int32_t written = writeRingPacketLocked(rv, len, outPtsUs);
+            if (written > 0) {
+                *outLen = written;
+            }
             gLoopCompleted.store(false, std::memory_order_release);
         }
         return rv;
@@ -579,8 +584,47 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
     return rv;
 }
 
-bool ensureLoopfinderLoaded(const char* soPath, std::string* errOut) {
-    if (gLfAnalyzePcm) return true;
+std::string escapeJsonString(const char* s) {
+    std::string out;
+    if (!s) return out;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(s); *p; ++p) {
+        const unsigned char c = *p;
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[7];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+float finiteOrZero(float v) {
+    return std::isfinite(v) ? v : 0.0f;
+}
+
+bool ensureLoopfinderLoaded(
+    const char* soPath,
+    LfAnalyzePcmFn* outAnalyze,
+    LfGetLastErrorFn* outErrFn,
+    std::string* errOut
+) {
+    std::lock_guard<std::mutex> lock(gLfMutex);
+    if (gLfAnalyzePcm) {
+        if (outAnalyze) *outAnalyze = gLfAnalyzePcm;
+        if (outErrFn) *outErrFn = gLfGetLastError;
+        return true;
+    }
     if (!soPath || soPath[0] == '\0') {
         if (errOut) *errOut = "empty loopfinder path";
         return false;
@@ -598,9 +642,12 @@ bool ensureLoopfinderLoaded(const char* soPath, std::string* errOut) {
         if (errOut) *errOut = "dlsym lf_analyze_pcm failed";
         return false;
     }
+    auto errFn = reinterpret_cast<LfGetLastErrorFn>(dlsym(h, "lf_get_last_error"));
     gLfHandle = h;
     gLfAnalyzePcm = fn;
-    gLfGetLastError = reinterpret_cast<LfGetLastErrorFn>(dlsym(h, "lf_get_last_error"));
+    gLfGetLastError = errFn;
+    if (outAnalyze) *outAnalyze = fn;
+    if (outErrFn) *outErrFn = errFn;
     LOGI("loaded libloopfinder.so from %s", soPath);
     return true;
 }
@@ -852,10 +899,11 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeLoadRingFromFile(
     }
     const size_t got = std::fread(buf.data(), 1, reqBytes, fp);
     std::fclose(fp);
-    if (got < static_cast<size_t>(sr) * bytesPerFrame / 2) {
+    const size_t alignedGot = got - (got % static_cast<size_t>(bytesPerFrame));
+    if (alignedGot < static_cast<size_t>(sr) * bytesPerFrame / 2) {
         return JNI_FALSE;
     }
-    buf.resize(got);
+    buf.resize(alignedGot);
 
     std::lock_guard<std::mutex> lock(gMutex);
     closeRecFileLocked();
@@ -937,11 +985,13 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeAnalyzeFile(
     const char* lfPath = env->GetStringUTFChars(jLoopfinderPath, nullptr);
     const char* pcmPath = env->GetStringUTFChars(jPcmPath, nullptr);
 
+    LfAnalyzePcmFn analyzeFn = nullptr;
+    LfGetLastErrorFn getLastErrFn = nullptr;
     std::string err;
-    if (!ensureLoopfinderLoaded(lfPath, &err)) {
+    if (!ensureLoopfinderLoaded(lfPath, &analyzeFn, &getLastErrFn, &err)) {
         env->ReleaseStringUTFChars(jLoopfinderPath, lfPath);
         env->ReleaseStringUTFChars(jPcmPath, pcmPath);
-        std::string json = "{\"error\":\"" + err + "\"}";
+        std::string json = "{\"error\":\"" + escapeJsonString(err.c_str()) + "\"}";
         return env->NewStringUTF(json.c_str());
     }
     env->ReleaseStringUTFChars(jLoopfinderPath, lfPath);
@@ -955,11 +1005,16 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeAnalyzeFile(
     fseeko(fp, 0, SEEK_END);
     const off_t fileSize = ftello(fp);
     fseeko(fp, 0, SEEK_SET);
+    if (fileSize <= 0) {
+        std::fclose(fp);
+        return env->NewStringUTF("{\"error\":\"empty pcm file\"}");
+    }
 
     const int sr = (sampleRate >= 8000 && sampleRate <= 192000) ? sampleRate : 44100;
     const int bps = (bytesPerSample == 2) ? 2 : 4;
     const int bytesPerFrame = kChannels * bps;
-    const int64_t numFrames = static_cast<int64_t>(fileSize) / bytesPerFrame;
+    const int64_t fileFrames = static_cast<int64_t>(fileSize) / bytesPerFrame;
+    const int64_t numFrames = std::min<int64_t>(fileFrames, static_cast<int64_t>(sr) * kMaxRecordSeconds);
     if (numFrames < sr * 3) {
         std::fclose(fp);
         return env->NewStringUTF("{\"error\":\"audio too short (<3s)\"}");
@@ -969,10 +1024,16 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeAnalyzeFile(
     std::vector<float> pcm(totalSamples);
     size_t readSamples = 0;
     if (bps == 2) {
-        std::vector<int16_t> raw(totalSamples);
-        readSamples = std::fread(raw.data(), sizeof(int16_t), totalSamples, fp);
-        for (size_t i = 0; i < readSamples; ++i) {
-            pcm[i] = static_cast<float>(raw[i]) / 32768.0f;
+        constexpr size_t kChunkSamples = 65536;
+        std::vector<int16_t> chunk(kChunkSamples);
+        while (readSamples < totalSamples) {
+            const size_t want = std::min(kChunkSamples, totalSamples - readSamples);
+            const size_t got = std::fread(chunk.data(), sizeof(int16_t), want, fp);
+            if (got == 0) break;
+            for (size_t i = 0; i < got; ++i) {
+                pcm[readSamples + i] = static_cast<float>(chunk[i]) / 32768.0f;
+            }
+            readSamples += got;
         }
     } else {
         readSamples = std::fread(pcm.data(), sizeof(float), totalSamples, fp);
@@ -983,10 +1044,10 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeAnalyzeFile(
     const int cap = (topN > 0 && topN <= 16) ? topN : 5;
     std::vector<LfLoopPoint> pts(static_cast<size_t>(cap));
 
-    const int count = gLfAnalyzePcm(pcm.data(), actualFrames, sr, kChannels, cap, pts.data(), cap);
+    const int count = analyzeFn(pcm.data(), actualFrames, sr, kChannels, cap, pts.data(), cap);
     if (count < 0) {
-        const char* lfErr = gLfGetLastError ? gLfGetLastError() : "lf_analyze_pcm failed";
-        std::string json = std::string("{\"error\":\"") + (lfErr ? lfErr : "unknown") + "\"}";
+        const char* lfErr = getLastErrFn ? getLastErrFn() : "lf_analyze_pcm failed";
+        std::string json = "{\"error\":\"" + escapeJsonString(lfErr ? lfErr : "unknown") + "\"}";
         return env->NewStringUTF(json.c_str());
     }
 
@@ -996,9 +1057,9 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeAnalyzeFile(
         if (i > 0) oss << ",";
         oss << "{\"startFrame\":" << pts[i].loopStart
             << ",\"endFrame\":" << pts[i].loopEnd
-            << ",\"noteDiff\":" << pts[i].noteDiff
-            << ",\"loudnessDiff\":" << pts[i].loudnessDiff
-            << ",\"score\":" << pts[i].score
+            << ",\"noteDiff\":" << finiteOrZero(pts[i].noteDiff)
+            << ",\"loudnessDiff\":" << finiteOrZero(pts[i].loudnessDiff)
+            << ",\"score\":" << finiteOrZero(pts[i].score)
             << "}";
     }
     oss << "]}";

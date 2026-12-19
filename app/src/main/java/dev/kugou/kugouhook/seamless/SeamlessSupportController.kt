@@ -79,8 +79,13 @@ internal class SeamlessSupportController(
     @Volatile
     private var receiverApp: Application? = null
 
+    private val internalSeekDepth = ThreadLocal.withInitial { 0 }
+
     @Volatile
-    private var internalSeekDepth = 0
+    private var lastLoopRawPosMs = -1L
+
+    @Volatile
+    private var outroDrainHighWaterMs = 0L
 
     @Volatile
     private var activePtsAMs = 0L
@@ -123,6 +128,8 @@ internal class SeamlessSupportController(
             return
         }
         nativeReady = true
+
+        cleanupStaleAnalyzeFiles()
 
         // 恢复持久化的全局配置
         globalEnabled = db.getGlobalEnabled()
@@ -210,6 +217,8 @@ internal class SeamlessSupportController(
                         }
                         if (transitioned) broadcastState()
                         val rawPosMs = (rawObj as? Number)?.toLong() ?: loopPosMs
+                        lastLoopRawPosMs = rawPosMs
+                        outroDrainHighWaterMs = 0L
                         val aMs = activePtsAMs
                         val bMs = activePtsBMs
                         val loopLenMs = bMs - aMs
@@ -217,17 +226,39 @@ internal class SeamlessSupportController(
                             return@install aMs + ((rawPosMs - aMs) % loopLenMs)
                         }
                         return@install rawPosMs
+                    } else if (state == SeamlessIpc.STATE_LOOPING || state == SeamlessIpc.STATE_OUTRO) {
+                        val rawPosMs = (rawObj as? Number)?.toLong() ?: -1L
+                        val aMs = activePtsAMs
+                        val bMs = activePtsBMs
+                        val loopLenMs = bMs - aMs
+                        if (outroDrainHighWaterMs == 0L && lastLoopRawPosMs > bMs && loopLenMs > 0L) {
+                            outroDrainHighWaterMs = lastLoopRawPosMs
+                        }
+                        if (outroDrainHighWaterMs > 0L) {
+                            val dropThresholdMs = minOf(1500L, (loopLenMs / 2L).coerceAtLeast(200L))
+                            if (rawPosMs < outroDrainHighWaterMs - dropThresholdMs) {
+                                outroDrainHighWaterMs = 0L
+                                lastLoopRawPosMs = -1L
+                            } else {
+                                outroDrainHighWaterMs = maxOf(outroDrainHighWaterMs, rawPosMs)
+                                if (loopLenMs > 0L && rawPosMs >= aMs) {
+                                    return@install aMs + ((rawPosMs - aMs) % loopLenMs)
+                                }
+                            }
+                        }
                     }
                 }
                 rawObj
             }
             // 循环中发生外部 seekTo 时，保留已蓄满的 ringBuf 切回预装 ARMED
             hooks.install("seamless.pc.seekTo", pcSeekToMethod) { chain ->
-                if (internalSeekDepth == 0 && globalEnabled && state == SeamlessIpc.STATE_LOOPING) {
+                if ((internalSeekDepth.get() ?: 0) == 0 && globalEnabled && state == SeamlessIpc.STATE_LOOPING) {
                     val targetMs = (chain.args.firstOrNull() as? Number)?.toLong() ?: -1L
                     log.info("seamless: external seekTo(${targetMs}ms) during LOOPING -> rearming keeping ring")
                     synchronized(stateLock) {
                         SeamlessNativeBridge.nativeRearmKeepingRing()
+                        lastLoopRawPosMs = -1L
+                        outroDrainHighWaterMs = 0L
                         state = SeamlessIpc.STATE_ARMED
                         lastMessage = "已跳转，保留循环缓冲等待入环"
                     }
@@ -286,6 +317,8 @@ internal class SeamlessSupportController(
             watcherGeneration++
             SeamlessNativeBridge.nativeSetPassthrough()
             setPlayerLoop(0)
+            lastLoopRawPosMs = -1L
+            outroDrainHighWaterMs = 0L
             state = SeamlessIpc.STATE_OFF
             passiveRecording = false
             lastMessage = ""
@@ -371,6 +404,7 @@ internal class SeamlessSupportController(
         var wasPassive = false
         var transitionedToLooping = false
         var recSnap: LongArray? = null
+        var renamedJobFile: File? = null
         var snapHash = ""
         var snapName = ""
         var snapDurMs = 0L
@@ -403,6 +437,9 @@ internal class SeamlessSupportController(
                 }
                 SeamlessIpc.STATE_RECORDING -> {
                     recSnap = SeamlessNativeBridge.nativeStopRecording()
+                    val candidateJob = File(cacheDir, "rec_analyze_${analyzeSeq.incrementAndGet()}.pcm")
+                    if (candidateJob.exists()) candidateJob.delete()
+                    renamedJobFile = if (recFile.renameTo(candidateJob)) candidateJob else null
                     snapHash = currentSongHash
                     snapName = currentSongName
                     snapDurMs = getPlayerDurationMs()
@@ -433,7 +470,7 @@ internal class SeamlessSupportController(
             val sr = recSnap!![1].toInt().coerceIn(8000, 192000)
             val startPtsUs = recSnap!![2]
             val bps = recSnap!!.getOrElse(4) { 4L }.toInt().let { if (it == 2) 2 else 4 }
-            launchAnalysis(snapHash, snapName, snapDurMs, frames, sr, bps, startPtsUs, wasPassive)
+            launchAnalysis(snapHash, snapName, snapDurMs, frames, sr, bps, startPtsUs, wasPassive, renamedJobFile)
             return !wasPassive // 被动采样返回 false 放行切歌；主动采样返回 true 吞掉
         }
         return false
@@ -447,10 +484,12 @@ internal class SeamlessSupportController(
         sampleRate: Int,
         bytesPerSample: Int,
         recStartPtsUs: Long,
-        wasPassive: Boolean
+        wasPassive: Boolean,
+        stagedJobFile: File?
     ) {
         val lfPath = SeamlessNativeBridge.getLoopfinderPath()
         if (lfPath.isNullOrBlank()) {
+            stagedJobFile?.delete()
             if (!wasPassive) {
                 stopActivePlayback(false, SeamlessIpc.STATE_ERROR, "缺少 libloopfinder.so，无法分析")
             }
@@ -461,6 +500,7 @@ internal class SeamlessSupportController(
         val incompleteStart = recStartPtsUs > 5_000_000L
         val incompleteCoverage = durationMs > 10_000L && recDurMs < (durationMs * 8L / 10L)
         if (frames < sampleRate * 4L || incompleteStart || incompleteCoverage) {
+            stagedJobFile?.delete()
             log.info(
                 "seamless: incomplete recording (passive=$wasPassive recDurMs=$recDurMs durMs=$durationMs startPtsUs=$recStartPtsUs)"
             )
@@ -468,26 +508,26 @@ internal class SeamlessSupportController(
                 // 静默采样不完整直接放弃，不打扰用户
                 return
             }
+            var started = false
             synchronized(stateLock) {
                 if (globalEnabled && currentSongHash == songHash) {
                     if (SeamlessNativeBridge.nativeStartRecording(recFile.absolutePath)) {
                         state = SeamlessIpc.STATE_RECORDING
                         passiveRecording = false
                         lastMessage = "检测到中途跳转，正在从头重新完整采样..."
+                        started = true
                     } else {
                         state = SeamlessIpc.STATE_OFF
                         lastMessage = "启动采样失败"
                     }
                 }
             }
+            if (started) startStateWatcher()
             broadcastState()
             return
         }
 
-        // 用独立序号命名分析文件，避免静默采样切到下一首歌时覆盖正在分析的文件
-        val jobFile = File(cacheDir, "rec_analyze_${analyzeSeq.incrementAndGet()}.pcm")
-        if (jobFile.exists()) jobFile.delete()
-        if (!recFile.renameTo(jobFile)) {
+        val jobFile = stagedJobFile ?: run {
             if (!wasPassive) {
                 stopActivePlayback(false, SeamlessIpc.STATE_ERROR, "暂存采样文件失败")
             }
@@ -564,7 +604,7 @@ internal class SeamlessSupportController(
                     candidates = candidates,
                     selectedIdx = 0,
                     updatedAt = System.currentTimeMillis(),
-                    skipSeamless = existingSkip
+                    skipSeamless = if (wasPassive) existingSkip else false
                 )
                 db.upsertTrack(record)
 
@@ -743,6 +783,8 @@ internal class SeamlessSupportController(
         synchronized(stateLock) {
             activePtsAMs = ptsAMs
             activePtsBMs = ptsBMs
+            lastLoopRawPosMs = -1L
+            outroDrainHighWaterMs = 0L
             passiveRecording = false
             SeamlessNativeBridge.nativeSetMaxLoopWraps(globalLoopCount)
             setPlayerLoop(if (globalLoopCount == 0) -1 else 0)
@@ -763,6 +805,7 @@ internal class SeamlessSupportController(
     }
 
     private fun startRecording(seekToZero: Boolean, passive: Boolean, msg: String) {
+        var started = false
         synchronized(stateLock) {
             if (!SeamlessNativeBridge.nativeStartRecording(recFile.absolutePath)) {
                 passiveRecording = false
@@ -773,10 +816,14 @@ internal class SeamlessSupportController(
                 setPlayerLoop(if (passive) 0 else -1)
                 state = SeamlessIpc.STATE_RECORDING
                 lastMessage = msg
+                started = true
             }
         }
         if (seekToZero) {
             seekPlayer(0L)
+        }
+        if (started && !passive) {
+            startStateWatcher()
         }
         broadcastState()
     }
@@ -815,7 +862,7 @@ internal class SeamlessSupportController(
                 db.setGlobalEnabled(true)
             }
         }
-        db.deleteTrack(hash)
+        // 保留既有候选记录：仅在新采样分析成功后通过 upsertTrack 覆盖，避免中途失败丢库。
         startRecording(seekToZero = true, passive = false, msg = "正在从头采样分析...")
     }
 
@@ -832,6 +879,8 @@ internal class SeamlessSupportController(
         synchronized(stateLock) {
             watcherGeneration++
             passiveRecording = false
+            lastLoopRawPosMs = -1L
+            outroDrainHighWaterMs = 0L
             state = targetState
             lastMessage = msg
             if (nativeReady) {
@@ -887,10 +936,12 @@ internal class SeamlessSupportController(
         val t = Thread({
             var autoSeekedMissedA = false
             var lastBroadcastWraps = -1L
+            var lastBroadcastRecSec = -1
             while (globalEnabled &&
                 currentSongHash == watchHash &&
                 watcherGeneration == myGen &&
-                (state == SeamlessIpc.STATE_ARMED ||
+                (state == SeamlessIpc.STATE_RECORDING ||
+                    state == SeamlessIpc.STATE_ARMED ||
                     state == SeamlessIpc.STATE_CAPTURING ||
                     state == SeamlessIpc.STATE_LOOPING)
             ) {
@@ -902,6 +953,7 @@ internal class SeamlessSupportController(
                 var changed = false
                 var needRecoverSeek = false
                 var wrapsChanged = false
+                var recSecChanged = false
                 synchronized(stateLock) {
                     if (!globalEnabled || currentSongHash != watchHash || watcherGeneration != myGen) {
                         return@Thread
@@ -918,13 +970,20 @@ internal class SeamlessSupportController(
                         lastBroadcastWraps = stats.loopWraps
                         wrapsChanged = true
                     }
+                    if (state == SeamlessIpc.STATE_RECORDING && !passiveRecording) {
+                        val recSec = if (stats.sampleRate > 0) (stats.recFrames / stats.sampleRate).toInt() else 0
+                        if (lastBroadcastRecSec < 0 || kotlin.math.abs(recSec - lastBroadcastRecSec) >= 3) {
+                            lastBroadcastRecSec = recSec
+                            recSecChanged = true
+                        }
+                    }
                 }
                 if (needRecoverSeek) {
                     val targetMs = (activePtsAMs - 2000L).coerceAtLeast(0L)
                     log.info("seamless: watcher detected missed A (ptsA=${activePtsAMs}ms), seeking to ${targetMs}ms")
                     seekPlayer(targetMs)
                 }
-                if (changed || wrapsChanged) {
+                if (changed || wrapsChanged || recSecChanged) {
                     if (changed) log.info("seamless: watcher state -> $state")
                     broadcastState()
                     if (state == SeamlessIpc.STATE_OUTRO) return@Thread
@@ -937,14 +996,15 @@ internal class SeamlessSupportController(
 
     private fun broadcastState() {
         val app = currentApplication() ?: return
-        val stats = SeamlessNativeBridge.getStats()
         val hash: String
         val name: String
         val curState: String
         val msg: String
         val isPassive: Boolean
+        val stats: SeamlessNativeBridge.NativeStats
         synchronized(stateLock) {
             syncStateFromNativeLocked()
+            stats = SeamlessNativeBridge.getStats()
             hash = currentSongHash
             name = currentSongName
             curState = state
@@ -1049,12 +1109,13 @@ internal class SeamlessSupportController(
 
     private fun seekPlayer(posMs: Long) {
         val pc = getActivePlayController() ?: return
-        internalSeekDepth++
+        val prev = internalSeekDepth.get() ?: 0
+        internalSeekDepth.set(prev + 1)
         try {
             runCatching { pcSeekToMethod?.invoke(pc, posMs) }
                 .onFailure { log.warn("seamless: seekTo($posMs) failed: ${it.message}") }
         } finally {
-            internalSeekDepth--
+            internalSeekDepth.set(prev)
         }
     }
 
@@ -1103,10 +1164,20 @@ internal class SeamlessSupportController(
         at.getMethod("currentApplication").invoke(null) as? Application
     }.getOrNull()
 
+    private fun cleanupStaleAnalyzeFiles() {
+        runCatching {
+            cacheDir.listFiles { f ->
+                f.isFile && f.name.startsWith("rec_analyze_") && f.name.endsWith(".pcm")
+            }?.forEach { it.delete() }
+        }
+    }
+
     private fun teardown() {
         synchronized(stateLock) {
             watcherGeneration++
             passiveRecording = false
+            lastLoopRawPosMs = -1L
+            outroDrainHighWaterMs = 0L
             state = SeamlessIpc.STATE_OFF
         }
         if (nativeReady) {
@@ -1120,6 +1191,7 @@ internal class SeamlessSupportController(
         receiverApp = null
         db.close()
         recFile.delete()
+        cleanupStaleAnalyzeFiles()
         log.info("seamless: support controller torn down")
     }
 }

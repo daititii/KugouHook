@@ -60,7 +60,7 @@ int installArm64Hook(void* target, void* replacement, Arm64InlineHook* outHook) 
     void* tramp = mmap(
         nullptr,
         static_cast<size_t>(pageSize),
-        PROT_READ | PROT_WRITE | PROT_EXEC,
+        PROT_READ | PROT_WRITE,
         MAP_PRIVATE | MAP_ANONYMOUS,
         -1,
         0
@@ -77,6 +77,11 @@ int installArm64Hook(void* target, void* replacement, Arm64InlineHook* outHook) 
     }
     const uint64_t resumeAddr = reinterpret_cast<uint64_t>(target) + 16u;
     writeJump16(&t32[4], resumeAddr);
+    if (mprotect(tramp, static_cast<size_t>(pageSize), PROT_READ | PROT_EXEC) != 0) {
+        LOGE("arm64_hook: mprotect RX trampoline failed");
+        munmap(tramp, static_cast<size_t>(pageSize));
+        return -3;
+    }
     __builtin___clear_cache(static_cast<char*>(tramp), static_cast<char*>(tramp) + 32);
 
     const uintptr_t targetAddr = reinterpret_cast<uintptr_t>(target);
@@ -122,9 +127,9 @@ int uninstallArm64Hook(Arm64InlineHook* hook) {
             mprotect(reinterpret_cast<void*>(startPage), protLen, PROT_READ | PROT_EXEC);
         }
 
-        if (hook->trampoline) {
-            munmap(hook->trampoline, static_cast<size_t>(pageSize));
-        }
+        // Intentionally leave the 4KB RX trampoline mapped: audio threads calling
+        // orig() outside gMutex may still be executing in it during teardown/hot-reload.
+        // Keeping it avoids SIGSEGV at the cost of a single page per uninstall.
     }
 
     hook->target = nullptr;

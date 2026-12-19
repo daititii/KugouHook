@@ -223,8 +223,14 @@ internal object SeamlessNativeBridge {
             tmp.delete()
             error("rename failed")
         }
-        target.setReadable(true, false)
-        target.setExecutable(true, false)
+        target.setReadable(true, true)
+        target.setExecutable(true, true)
+        runCatching {
+            val prefix = "$base-$abi-"
+            dir.listFiles { f ->
+                f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".so") && f.name != target.name
+            }?.forEach { it.delete() }
+        }
         return target
     }
 
