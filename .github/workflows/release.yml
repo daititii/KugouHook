@@ -227,12 +227,13 @@ jobs:
           # 按 CHANGELOG.md 里「## x.x.x」段取更新说明；找不到就退回提交记录。
           if [ -f CHANGELOG.md ]; then
             section=$(awk -v v="$ver" '
-              /^## / { t = $2; sub(/^v/, "", t); flag = (t == v) ; next }
+              { sub(/\r$/, "") }
+              /^## / { t = $2; sub(/^v/, "", t); flag = (t == v); next }
               flag { print }
-            ' CHANGELOG.md | sed '/^[[:space:]]*$/d')
+            ' CHANGELOG.md | awk 'NF { p = 1 } p { buf = buf $0 "\n"; if (NF) { printf "%s", buf; buf = "" } }')
           fi
           if [ -n "$section" ]; then
-            printf '更新内容:\n%s\n' "$section" > RELEASE_NOTES.md
+            printf '更新内容:\n\n%s\n' "$section" > RELEASE_NOTES.md
           else
             printf '更新内容:\n' > RELEASE_NOTES.md
             git log --no-merges --pretty='- %s' -10 >> RELEASE_NOTES.md
