@@ -46,5 +46,6 @@ frida/stats*.json
 # 反向工程中间产物：宿主 APK / 解包出的 .so —— 都可从设备重新拉取，不进版本库
 *.apk
 *.so
+!app/src/main/jniLibs/arm64-v8a/libloopfinder.so
 kugou_pkg/
 libs/

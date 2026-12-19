@@ -9,6 +9,8 @@ import dev.kugou.kugouhook.runtime.HookManager
 import dev.kugou.kugouhook.runtime.HostBaseline
 import dev.kugou.kugouhook.runtime.ModuleLog
 import dev.kugou.kugouhook.runtime.ModuleMeta
+import dev.kugou.kugouhook.seamless.SeamlessIpc
+import dev.kugou.kugouhook.seamless.SeamlessSupportController
 import dev.kugou.kugouhook.targets.KugouTargets
 import dev.kugou.kugouhook.targets.ResolvedSymbols
 import dev.kugou.kugouhook.targets.SymbolResolver
@@ -65,6 +67,10 @@ class KugouModule : XposedModule() {
         val pkg = param.packageName
         if (pkg != TARGET_PACKAGE) return
         if (!param.isFirstPackage) return
+        if (processName == SeamlessIpc.SUPPORT_PROCESS) {
+            initSupportProcess(param)
+            return
+        }
         if (processName != pkg) {
             log.info("skip non-main process: $processName")
             return
@@ -289,6 +295,33 @@ class KugouModule : XposedModule() {
 
     override fun onHotReloaded(param: HotReloadedParam) {
         log.info("hot reloaded")
+    }
+
+    private fun initSupportProcess(param: PackageReadyParam) {
+        val dataDir = param.applicationInfo.dataDir
+        log.statusFile = runCatching {
+            File(dataDir, "cache/kugouhook-support.log")
+        }.getOrNull()
+        log.info("=== KugouHook :support start (pid=${android.os.Process.myPid()}) ===")
+        val resolver = ClassResolver(param.classLoader, log)
+        val flags = Flags(dataDir)
+        val hm = HookManager(
+            module = this,
+            log = log,
+            auditHits = false,
+            disabledIds = flags.list(Flags.HOOKS_OFF)
+        )
+        hookManager = hm
+        if (!dataDir.isNullOrBlank()) {
+            SeamlessSupportController(
+                module = this,
+                hostDataDir = dataDir,
+                resolver = resolver,
+                hooks = hm,
+                log = log
+            ).install()
+        }
+        log.info(":support install summary: ${hm.summary()}")
     }
 
     private fun readVersionCode(param: PackageReadyParam): Long =

@@ -24,6 +24,7 @@ import dev.kugou.kugouhook.features.PlaylistAiRecommendFeature
 import dev.kugou.kugouhook.features.PlaylistAiSubmitPromoFeature
 import dev.kugou.kugouhook.features.PopupAndPendantAdFeature
 import dev.kugou.kugouhook.features.SearchAdFeature
+import dev.kugou.kugouhook.features.SeamlessLoopUiFeature
 import dev.kugou.kugouhook.features.SidebarWebPromoFeature
 import dev.kugou.kugouhook.features.SingerPageBannerFeature
 import dev.kugou.kugouhook.features.SplashAdFeature
@@ -75,6 +76,7 @@ object FeatureRegistry {
             MineExtraAdSlotsFeature(),
             InAppNotificationPromoFeature(),
             PerformanceGuideBannerFeature(),
+            SeamlessLoopUiFeature(),
             // Probes
             UiProbeFeature(),
             RewardProbeFeature(),

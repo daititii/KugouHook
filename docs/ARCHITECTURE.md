@@ -1,7 +1,7 @@
 # 模块架构
 
 这份文档讲**代码怎么组织、为什么这么组织**。逆向得到的宿主事实（类名、调用链、实测数据）
-在 [REVERSE-NOTES.md](REVERSE-NOTES.md)，那份是原始实验记录，不随代码改动。
+在 [REVERSE-NOTES.md](REVERSE-NOTES.md)，那份是原始实验记录，不随代码改动；独立的曲中无缝循环子系统见 [SEAMLESS-LOOP.md](SEAMLESS-LOOP.md)。
 
 ## 目录
 
