@@ -41,7 +41,9 @@ class FavBannerCarouselFeature : Feature {
                                 "${entries.size} -> 0)"
                         )
                     }
-                    chain.proceed(arrayOf(Collections.emptyList<Any>()))
+                    val cleared = chain.args.toTypedArray()
+                    cleared[0] = Collections.emptyList<Any>()
+                    chain.proceed(cleared)
                 } else {
                     chain.proceed()
                 }

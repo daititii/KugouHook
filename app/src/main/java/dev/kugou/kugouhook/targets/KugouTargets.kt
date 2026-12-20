@@ -107,7 +107,7 @@ object KugouTargets {
          * 之所以不按版本号选，是因为按版本号选意味着每来一个新宿主版本都要回来改一次代码——
          * 而那正是这个项目想摆脱的维护方式。真到了需要加候选的那天，加一行就够。
          */
-        val REGISTRY_CANDIDATES: List<String> = listOf("ba.d", "q8.d")
+        val REGISTRY_CANDIDATES: List<String> = listOf("u8.d", "ba.d", "q8.d")
     }
 
     /** 歌手页顶部轮播推广数据结构。 */

@@ -522,7 +522,7 @@ hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `Arr
 第 43 个 DexKit 符号 `tabCustomTabsFilterMethod` 定位 `s0.b`：无字符串可锚，按「`...tabting.x.manager`
 包内唯一 `(List, boolean) → List` 的静态方法」匹配（全 APK 同签名 26 个，包内 1 个；20.9.2 / 20.9.4 都是 `s0#b`，
 全 DEX 只有 `TingTabManager.R1` 调用它）。20.6.4 / 20.8.8 的 TingTab 结构不同、没有这个方法，解析不到就不装，
-其余 42 项照常。`SCHEMA_VERSION = 11`，符号清单 43 项。
+其余 42 项照常。`SCHEMA_VERSION = 12`，符号清单 43 项。
 
 ## 观测探针
 
@@ -572,6 +572,7 @@ hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `Arr
 |---|---|---|
 | 20.6.4 / `20649` | `q8.d`（`com.kugou.android.ads.ownads` 下） | 19 |
 | 20.8.8 / `20889` | `ba.d` | **20** |
+| 22.0.0 / `22009` | `u8.d` | 登记表候选（`REGISTRY_CANDIDATES`） |
 
 - 20.8.8 新增 `home_kingkong`、`mine_link`
 - 20.8.8 **移除** `mine_page_under_tab_banner`（20.6.4 有、20.8.8 没有）

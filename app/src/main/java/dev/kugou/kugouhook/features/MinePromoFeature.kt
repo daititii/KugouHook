@@ -25,6 +25,7 @@ class MinePromoFeature(
     private val seenMineBadge = AtomicBoolean()
     private val seenBookBadge = AtomicBoolean()
     private val seenMineVipCard = AtomicBoolean()
+    private val seenMineBenefitCardContainer = AtomicBoolean()
     private val seenMineCoinCard = AtomicBoolean()
     private val seenCoinPull = AtomicBoolean()
     private val seenDressBanner = AtomicBoolean()
@@ -75,6 +76,17 @@ class MinePromoFeature(
                 hideViewsByClassName(root, MINE_VIP_CARD_CLASS) { card ->
                     guard.registerBadgeId(card.id)
                     guard.hideBadge(card, seenMineVipCard, "mine VIP center card", ctx.log)
+                }
+                hideViewsByClassName(root, MINE_BENEFIT_VIP_CARD_CLASS) { card ->
+                    guard.registerBadgeId(card.id)
+                    guard.hideBadge(card, seenMineVipCard, "mine VIP center card", ctx.log)
+                    // 22.0.0 将金币中心、分割线、会员中心与免费听/时光礼统一包进独立的 MineCardBackgroundLayout，
+                    // 只隐藏子卡会留下空圆角白卡和分割线；顺着父链向上最多 3 层收起该卡片容器（不影响顶部资料卡）。
+                    val container = findAncestorByClassName(card, MINE_CARD_BACKGROUND_CLASS, maxDepth = 3)
+                    if (container != null) {
+                        guard.registerBadgeId(container.id)
+                        guard.hideBadge(container, seenMineBenefitCardContainer, "mine benefit card container", ctx.log)
+                    }
                 }
                 hideViewsByClassName(root, MINE_GOLD_CARD_CLASS_V2) { card ->
                     guard.registerBadgeId(card.id)
@@ -169,10 +181,23 @@ class MinePromoFeature(
         }
     }
 
+    private fun findAncestorByClassName(view: View, className: String, maxDepth: Int): View? {
+        var current = view.parent as? View
+        var depth = 0
+        while (current != null && depth < maxDepth) {
+            if (current.javaClass.name == className) return current
+            current = current.parent as? View
+            depth++
+        }
+        return null
+    }
+
     private companion object {
         const val AUDIOBOOK_VIP_CONTAINER_CLASS =
             "com.kugou.android.app.mine.audiobook.vipicon.viewholder.AutoFitTagSubLBookRelLayout"
         const val MINE_VIP_CARD_CLASS = "com.kugou.android.app.vipnavigation.NavigationVipCenterLayout"
+        const val MINE_BENEFIT_VIP_CARD_CLASS = "com.kugou.android.app.mine.widget.MineBenefitVipCenterLayout"
+        const val MINE_CARD_BACKGROUND_CLASS = "com.kugou.android.app.mine.widget.MineCardBackgroundLayout"
         const val MINE_GOLD_CARD_CLASS_V2 = "com.kugou.android.app.tabting.x.mine.UserInfoGoldCenterLayoutV2"
         const val MINE_BENEFIT_GOLD_CARD_CLASS = "com.kugou.android.app.mine.widget.MineBenefitGoldCenterLayout"
     }

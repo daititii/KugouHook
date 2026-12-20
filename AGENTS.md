@@ -220,8 +220,18 @@ pwsh scripts/publish-lsposed.ps1           # 实际同步
 宿主 APK：`G:\hook_test\kugou-20649-base.apk`（161 MB，29 个 dex，**233,727 个类**）。
 
 **[rust_ASC](https://github.com/MG1937/rust_ASC) 是首选工具**，可执行文件在
-`G:\hook_test\_ref\rust_ASC\rust_ASC.exe`。无状态、不建索引、不落盘缓存，直接 mmap APK
+`G:\hook_test\_ref\rust_ASC\rust_ASC.exe`。CLI 无状态、不建索引、不落盘缓存，直接 mmap APK
 跨 dex 并行扫描，内存峰值几百 MB。已作为 MCP server 接入（工具前缀 `rust_ASC`）。
+
+> **2026-12-15 已换新版**：二进制换成 PR #13 的 release 构建（`-V` 输出 `rust_ASC 0.1.0`，
+> radguard `4e0c5ec`）；旧版备份为同目录 `rust_ASC.exe.bak-20261124`。新版带来：
+> `getclass` 可批量（多个类名 / `--classes-file`，单进程并行）、各查询命令支持 `--json`、
+> `findrefs string --max-match/--no-match`、`liststring -u`、`export --prefix/--classes-file`、
+> 坏 APK 会 exit 1（不再空输出 exit 0）；反编译质量也随之提升（泛型、参数名恢复）。
+> 注意：`--no-match` / `--max-match` 必须写在 `string` 子命令之后，写前面 clap 会报错且 stdout 为空；
+> `--debug` 日志走 stderr；`getclass --json` 永远返回数组（含 `member_references` spans）；
+> `listclass` 不带过滤会输出 11 MB+（27 万类），别直接喂给模型，带 `--prefix`。
+> MCP 进程内加了 8 条 APK mmap 缓存（不落盘）；MCP server 已更新至新版 schema，其中 `listclass` / `listmethod` / `liststring` 传 `output` 时 stdout 为空，`getclass` / `getmanifest` / `findrefs` / `export` 传 `output` 时仍会同时返回内容。
 
 本机实测（就是这个 APK）：
 
@@ -249,6 +259,8 @@ $apk = 'G:\hook_test\kugou-20649-base.apk'
 
 # 单类反编译 / 列类 / 列方法 / 列字符串池 / 解清单
 & $exe getclass $apk yk0.g
+& $exe getclass $apk yk0.g yk0.a                    # 批量，一个进程
+& $exe getclass --classes-file classes.txt $apk   # 批量，从文件读类名
 & $exe listclass --prefix com.kugou.android.app.newtingtab $apk
 & $exe listmethod --class com.kugou.version.upgrade.b $apk
 & $exe liststring -f 会员 $apk
@@ -256,6 +268,7 @@ $apk = 'G:\hook_test\kugou-20649-base.apk'
 
 # 全量导出（需要全文 grep 时用，8 线程约 150 s）
 & $exe export --thread 8 $apk G:\hook_test\kugou-20649-asc
+& $exe export --prefix yk0 --thread 8 $apk G:\hook_test\kugou-20649-asc   # 只导一个包
 ```
 
 全量导出在 `G:\hook_test\kugou-20649-asc`（233,727 个 `.java`），可以放心 grep。

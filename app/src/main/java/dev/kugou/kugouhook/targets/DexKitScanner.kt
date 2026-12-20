@@ -95,7 +95,10 @@ internal object DexKitScanner {
             }
             val favBannerCarousel = query("favBannerCarousel", log) {
                 scanUniqueStringMethod(bridge, FAV_BANNER_CAROUSEL_ANCHOR)
-                    ?.takeIf { it.paramTypes.size == 1 }
+                    ?.takeIf {
+                        it.paramTypes.size in 1..2 &&
+                            it.paramTypes.firstOrNull() == "java.util.List"
+                    }
             }
             val favAgentAb = query("favAgentAb", log) {
                 scanUniqueStringMethod(bridge, FAV_AGENT_AB_ANCHOR)
@@ -474,7 +477,10 @@ internal object DexKitScanner {
             !Modifier.isStatic(m.modifiers) &&
                 m.returnTypeName == "void" &&
                 m.paramTypeNames == listOf("boolean") &&
-                m.invokes.any { it.declaredClassName == KGUI_RELATIVE_LAYOUT && it.methodName == "setCorner" }
+                m.invokes.any {
+                    it.declaredClassName == KGUI_RELATIVE_LAYOUT &&
+                        (it.methodName == "setCorner" || it.methodName == "setCornerRadius")
+                }
         }.singleOrNull() ?: return null
         val bannerField = updateData.usingFields
             .map { it.field }

@@ -1786,3 +1786,38 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
     `install summary: hooks installed=85 skipped=0`，随后 `kept edited home tabs: skipped 2 server custom tab(s)`
     两次（22:17:04.920、22:17:05.641）。
   - 冷启动后 `g=[recommend]`、`i=[recommend, ksongnew]`，被隐藏的「短剧」保持隐藏。
+
+## 酷狗 22.0.0（`22009`）适配与「我的」页会员中心入口清除（2026-12-20）
+
+### 22.0.0 兼容性修复
+
+- **`DexKitScanner` / `ResolvedSymbols`（`SCHEMA_VERSION = 12`，符号清单 43 项）**：
+  - `favBannerCarousel`：参数匹配由固定 `1` 个放宽为 `1..2` 且首参为 `java.util.List`；`FavBannerCarouselFeature` 改为复制原参数数组并仅将 `args[0]` 置为空列表后 `proceed`（22.0.0 解析为 `com.kugou.android.mymusic.fav.FavBannerCarouselController#D`）。
+  - 歌手页轮播定位：`KGUIRelativeLayout` 调用方法同时匹配 `setCorner` 与 `setCornerRadius`。
+  - `KugouTargets.AdSlots.REGISTRY_CANDIDATES`：在最前新增 `u8.d`（`listOf("u8.d", "ba.d", "q8.d")`）。
+- **符号扫描实测（`22009`）**：
+  - `symbol scan finished: source=dexkit resolved=43/43 scanMs=4308; restarting host once`
+  - `symbols: source=cache resolved=43/43 scanMs=4308`
+  - `cleared fav/recent banner carousel (FavBannerCarouselController#D 1 -> 0)`
+
+### 「我的」页会员中心入口（`MineBenefitVipCenterLayout`）
+
+- **定位（`rust_ASC` 跨版本核对 + Frida 现场视图树）**：
+  - 22.0.0 在 `res/a/dau.xml` 中启用 `com.kugou.android.app.mine.widget.MineBenefitVipCenterLayout`（继承自 `NavigationVipCenterLayout`，显示「会员中心 / 会员尊享多项特权」），并由 `NavigationVIPAdLinkController` 驱动；对比 20.9.4 基包中该类存在但 `findrefs type` 为空（未接入）。
+  - `MinePromoFeature` 原先按精确类名匹配 `NavigationVipCenterLayout`，因此漏掉该子类。
+  - 现场视图树确认 `MineBenefitVipCenterLayout`（`0x7f0ae461`）与 `MineBenefitGoldCenterLayout`（`0x7f0ae16a`）、竖分割线（`0x7f0aa72d`）、底部分割线与免费听/时光礼 `FrameLayout`（`0x7f0aa72a`）共同包在独立的 `MineCardBackgroundLayout`（`0x7f0a573e`）中；顶部资料卡是另一处独立的 `MineCardBackgroundLayout`（`0x7f0aa7a9`）。
+- **实现（`MinePromoFeature`）**：
+  - 新增 `MineBenefitVipCenterLayout` 匹配并登记到 `ViewVisibilityGuard` 隐藏（保留 `NavigationVipCenterLayout` 规则兼容旧版）。
+  - 新增 `findAncestorByClassName`，命中 `MineBenefitVipCenterLayout` 后向上最多 3 层定位其所属 `MineCardBackgroundLayout` 并一并登记隐藏，消除空圆角白卡与多余分割线；因按实例和 ID 精确登记，不影响顶部资料卡。
+- **构建、单测与 Release 真机验收（`1b862d7c`，酷狗 `22.0.0 / 22009`，`app-release.apk`）**：
+  - `.\gradlew.bat --offline :app:testDebugUnitTest :app:assembleRelease --no-daemon` → `BUILD SUCCESSFUL in 1m 9s`。
+  - 冷启动日志：
+    - `symbols: source=cache resolved=43/43 scanMs=4308`
+    - `host baseline updated (baseline=22009 32 features): features=32/32 enabled (disabled=4)`
+    - `install summary: hooks installed=85 skipped=0`
+    - `hidden mine VIP badge`
+    - `hidden mine VIP center card`
+    - `hidden mine benefit card container`
+    - `hidden mine coin center card`
+    - `hid mine free-listen card (com.kugou.android.app.mine.tile.h#tb -> GONE)`
+  - `logcat -b crash -d` 为空；截图确认「会员中心」卡片、空框及分割线全部消失，顶部资料卡与下方「我喜欢 / 本地/云盘 / 听书 / 已购 / 全部」间距正常。
