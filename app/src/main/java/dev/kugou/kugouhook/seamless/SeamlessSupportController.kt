@@ -88,6 +88,9 @@ internal class SeamlessSupportController(
     private var outroDrainHighWaterMs = 0L
 
     @Volatile
+    private var outroOffsetMs = 0L
+
+    @Volatile
     private var activePtsAMs = 0L
 
     @Volatile
@@ -219,6 +222,7 @@ internal class SeamlessSupportController(
                         val rawPosMs = (rawObj as? Number)?.toLong() ?: loopPosMs
                         lastLoopRawPosMs = rawPosMs
                         outroDrainHighWaterMs = 0L
+                        outroOffsetMs = 0L
                         val aMs = activePtsAMs
                         val bMs = activePtsBMs
                         val loopLenMs = bMs - aMs
@@ -231,19 +235,27 @@ internal class SeamlessSupportController(
                         val aMs = activePtsAMs
                         val bMs = activePtsBMs
                         val loopLenMs = bMs - aMs
-                        if (outroDrainHighWaterMs == 0L && lastLoopRawPosMs > bMs && loopLenMs > 0L) {
-                            outroDrainHighWaterMs = lastLoopRawPosMs
+                        val dropThresholdMs = minOf(1500L, (loopLenMs / 2L).coerceAtLeast(200L))
+                        if (outroDrainHighWaterMs == 0L &&
+                            loopLenMs > 0L &&
+                            lastLoopRawPosMs > bMs + dropThresholdMs
+                        ) {
+                            val extraLoops = (lastLoopRawPosMs - aMs) / loopLenMs
+                            if (extraLoops >= 1L) {
+                                outroDrainHighWaterMs = lastLoopRawPosMs
+                                outroOffsetMs = extraLoops * loopLenMs
+                            }
                         }
-                        if (outroDrainHighWaterMs > 0L) {
-                            val dropThresholdMs = minOf(1500L, (loopLenMs / 2L).coerceAtLeast(200L))
+                        if (outroDrainHighWaterMs > 0L && outroOffsetMs > 0L) {
                             if (rawPosMs < outroDrainHighWaterMs - dropThresholdMs) {
                                 outroDrainHighWaterMs = 0L
+                                outroOffsetMs = 0L
                                 lastLoopRawPosMs = -1L
                             } else {
                                 outroDrainHighWaterMs = maxOf(outroDrainHighWaterMs, rawPosMs)
-                                if (loopLenMs > 0L && rawPosMs >= aMs) {
-                                    return@install aMs + ((rawPosMs - aMs) % loopLenMs)
-                                }
+                                // 用固定偏移减去已完成循环总时长（而非继续取模）：
+                                // 排水期平滑走到 B，进入尾奏后沿 B -> 曲尾自然推进，不再跳回 A
+                                return@install (rawPosMs - outroOffsetMs).coerceAtLeast(aMs)
                             }
                         }
                     }
@@ -252,18 +264,25 @@ internal class SeamlessSupportController(
             }
             // 循环中发生外部 seekTo 时，保留已蓄满的 ringBuf 切回预装 ARMED
             hooks.install("seamless.pc.seekTo", pcSeekToMethod) { chain ->
-                if ((internalSeekDepth.get() ?: 0) == 0 && globalEnabled && state == SeamlessIpc.STATE_LOOPING) {
-                    val targetMs = (chain.args.firstOrNull() as? Number)?.toLong() ?: -1L
-                    log.info("seamless: external seekTo(${targetMs}ms) during LOOPING -> rearming keeping ring")
-                    synchronized(stateLock) {
-                        SeamlessNativeBridge.nativeRearmKeepingRing()
+                if ((internalSeekDepth.get() ?: 0) == 0 && globalEnabled) {
+                    if (state == SeamlessIpc.STATE_LOOPING) {
+                        val targetMs = (chain.args.firstOrNull() as? Number)?.toLong() ?: -1L
+                        log.info("seamless: external seekTo(${targetMs}ms) during LOOPING -> rearming keeping ring")
+                        synchronized(stateLock) {
+                            SeamlessNativeBridge.nativeRearmKeepingRing()
+                            lastLoopRawPosMs = -1L
+                            outroDrainHighWaterMs = 0L
+                            outroOffsetMs = 0L
+                            state = SeamlessIpc.STATE_ARMED
+                            lastMessage = "已跳转，保留循环缓冲等待入环"
+                        }
+                        startStateWatcher()
+                        broadcastState()
+                    } else if (state == SeamlessIpc.STATE_OUTRO) {
                         lastLoopRawPosMs = -1L
                         outroDrainHighWaterMs = 0L
-                        state = SeamlessIpc.STATE_ARMED
-                        lastMessage = "已跳转，保留循环缓冲等待入环"
+                        outroOffsetMs = 0L
                     }
-                    startStateWatcher()
-                    broadcastState()
                 }
                 chain.proceed()
             }
@@ -319,6 +338,7 @@ internal class SeamlessSupportController(
             setPlayerLoop(0)
             lastLoopRawPosMs = -1L
             outroDrainHighWaterMs = 0L
+            outroOffsetMs = 0L
             state = SeamlessIpc.STATE_OFF
             passiveRecording = false
             lastMessage = ""
@@ -795,6 +815,7 @@ internal class SeamlessSupportController(
             activePtsBMs = ptsBMs
             lastLoopRawPosMs = -1L
             outroDrainHighWaterMs = 0L
+            outroOffsetMs = 0L
             passiveRecording = false
             SeamlessNativeBridge.nativeSetMaxLoopWraps(globalLoopCount)
             setPlayerLoop(if (globalLoopCount == 0) -1 else 0)
@@ -896,6 +917,7 @@ internal class SeamlessSupportController(
             passiveRecording = false
             lastLoopRawPosMs = -1L
             outroDrainHighWaterMs = 0L
+            outroOffsetMs = 0L
             state = targetState
             lastMessage = msg
             if (nativeReady) {
@@ -1193,6 +1215,7 @@ internal class SeamlessSupportController(
             passiveRecording = false
             lastLoopRawPosMs = -1L
             outroDrainHighWaterMs = 0L
+            outroOffsetMs = 0L
             state = SeamlessIpc.STATE_OFF
         }
         if (nativeReady) {
