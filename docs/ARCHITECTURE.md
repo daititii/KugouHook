@@ -255,8 +255,8 @@ native 扫描跟着冻住，直到进程解冻才继续（那次 `install summar
 三条约束决定了它的写法：
 
 1. **跨版本靠结构，不靠控件 ID。** 全部规则统一走「唯一签名 / 全 DEX 唯一字符串 / 稳定字段类型」
-   解析，代码里没有按版本号分叉的两套目标。实测（20.9.4）：`resolved=43/43`、
-   `installed=85 skipped=0`。
+   解析，代码里没有按版本号分叉的两套目标。实测（22.0.0）：`resolved=43/43`、
+   `installed=86 skipped=0`。
 2. **拦的是"呈现"，不是"能力"。** 自动购买弹窗只在它即将弹出时短路，
    试听计时、播放状态、会员权限一律不碰。用户仍然只能按原有权限听歌。
 3. **共享容器不能整体隐藏。** 搜索历史那次事故就是教训：`uo_` 同时承载历史、
@@ -500,29 +500,47 @@ k0#o1(KGMusicWrapper)
 
 正确的做法仍是补时长：每一秒都是服务端真发的额度，服务端侧的账是平的。
 
-### 首页顶部栏目：用户已自定义时不被服务端 is_custom 列表覆盖
+### 首页顶部栏目：用户已自定义时不被服务端推送覆盖
 
-`HomeTabCustomGuardFeature`（`id=home-tab-custom-guard`，hook `home.tabCustomGuard`）只拦一个纯筛选函数：
+`HomeTabCustomGuardFeature`（`id=home-tab-custom-guard`）用两道闸拦住服务端对首页顶部栏目的写入。
+
+**一、纯筛选函数 `s0.b(List, boolean)`（hook `home.tabCustomGuard`，DexKit 第 43 个符号 `tabCustomTabsFilterMethod`）**
+
 `TingTabManager.R1(TingTabResponse)` 的 v20 分支把响应栏目 `v0_4` 和 `p2()`（`c1() || F0()`：用户改过栏目
 或迁移过自定义标记）交给 `s0.b(tabList, customized)`。宿主自己的语义是「已自定义且响应没有 custom 栏目 →
-返回空 → `defer_to_full_config` 不落盘」，但只要响应带了 `is_custom=1` 的栏目，`s0.b` 就无视 customized
-直接返回它，走 `response_custom` → `c2` → `S1` → `w1` → `Z1("full_config_save")` 覆盖 `user_ting_tag` 并写回 g/i。
-
+返回空」，但只要响应带了 `is_custom=1` 的栏目，`s0.b` 就无视 customized 直接返回它，走
+`response_custom` → `c2` → `S1` → `w1` → `Z1("full_config_save")` 覆盖 `user_ting_tag` 并写回 g/i。
 20.9.4 实测：在设置里隐藏过的「短剧」（id 981，`is_custom=1`）在下拉刷新后被首页 KingKong 聚合响应里的
 `tingTabResponse` 列表 `[推荐 703, K歌 989, 短剧 981]` 重新写回 `user_ting_tag`
-（`getFilesDir()/tag_file_v20_v2/-1996000067`）；而冷启动时 `merge_save` 那条（p11/p12 为 null）是 keep-local，
-不是元凶。
+（`getFilesDir()/tag_file_v20_v2/-1996000067`）。
 
-hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `ArrayList`：R1 随即走它自己已有的
-`defer_to_full_config` 分支收尾（不调用 c2/S1/Z1、不写缓存、不改 g/i，显示列表保留用户当前选择）。
-`customized=false` 的用户（服务端默认栏目下发）原样 proceed；响应本身没有 custom 栏目时结果本来就是空，原样返回；
-用户自己在设置页的增删走 `f2/g2 → e2 → Z1`，不经过这个函数。代价是这条响应分支提前 return 后，本轮「全量栏目列表」
-`f` 不会随响应刷新（宿主对已自定义用户 defer 时也是如此）。
+hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `ArrayList`，让 R1 不走 `response_custom` 而落到
+它自己的 `defer_to_full_config`。`customized=false` 的用户原样 proceed；响应本身没有 custom 栏目时结果本来就是空。
 
-第 43 个 DexKit 符号 `tabCustomTabsFilterMethod` 定位 `s0.b`：无字符串可锚，按「`...tabting.x.manager`
-包内唯一 `(List, boolean) → List` 的静态方法」匹配（全 APK 同签名 26 个，包内 1 个；20.9.2 / 20.9.4 都是 `s0#b`，
-全 DEX 只有 `TingTabManager.R1` 调用它）。20.6.4 / 20.8.8 的 TingTab 结构不同、没有这个方法，解析不到就不装，
-其余 42 项照常。`SCHEMA_VERSION = 12`，符号清单 43 项。
+**二、合并落盘入口 `c2(List, boolean, List, boolean)`（hook `home.tabCustomGuard.apply`，纯反射）**
+
+22.0.0 实测 `defer_to_full_config` 并不等于不落盘：R1 随后仍走
+`d2(a, fullList, false, null, 0, 2, null)`（默认参数 2 → `c2(fullList, true, null, false)`）→ `S1` →
+`w1(fullList, Q(), n0(), p2())` → `Z1("full_config_save")`。`w1` 的已自定义分支虽然以本地 `i` 为底，
+还会把 `p9` 中 `status==1`、既不在 `p10=Q()`（本地全量缓存 f）、也不在结果里的栏目按 `sort-1` 插回。
+启动时服务端新推的栏目（如「年报」518003、更早的「福利」1001）不在前一天持久化的全量缓存里，于是被插回
+`i` 并经 `Z1` 写进 `user_ting_tag`；同一进程里 `f` 已被这轮响应更新后，再刷新就看不到它「再次被加」了。
+22.0.0 日志（`skipped 3`@12-20 15:02 与 `skipped 4`@12-22 20:33）说明第一道闸当时已生效，g/i 仍是被这条
+合并路径改写的。
+
+第二道闸按「`com.kugou.android.app.tabting.x.manager.TingTabManager` 类内唯一的实例方法，
+`void (List, boolean, List, boolean)`」反射定位 `c2`（不看宿主版本号、不写混淆方法名），并反射取
+`p2()Z`。hook 只在「第二参 `fromResponse=true`（R1 经默认参数的应用路径）且 `p2()` 为真（用户已自定义）」
+时短路返回、不调用原方法；`customized=false` 的新用户原样收到服务端默认栏目；「恢复默认」`Q1()` 经 `d2`
+传的第二参是 `false`，照常走原逻辑；用户自己在设置页的增删走 `f2/g2 → e2 → Z1`，不经过 `c2`。
+这道闸是纯反射，不依赖 DexKit 符号：宿主升级后首启 `symbols: source=pending` 的符号扫描期间也已安装，
+不受服务端推送时机（启动阶段、时间不确定）影响。找不到 `c2`/`p2` 时按普通丢失记账并 fail-open。
+
+符号定位：第 43 个 DexKit 符号 `tabCustomTabsFilterMethod` 按「`...tabting.x.manager` 包内唯一
+`(List, boolean) → List` 的静态方法」匹配（全 APK 同签名 26 个，包内 1 个；20.9.2 / 20.9.4 / 22.0.0
+都是 `s0#b`，全 DEX 只有 `TingTabManager.R1` 调用它）。20.6.4 / 20.8.8 的 TingTab 结构不同、没有这个方法，
+解析不到就不装，其余 42 项照常。`SCHEMA_VERSION = 12`，符号清单 43 项（`c2` 闸门不进 DexKit 清单）。
+22.0.0 实测 `hooks installed=86 skipped=0`。已知代价：自定义用户的这条响应不再刷新本地全量列表 `f`。
 
 ## 观测探针
 

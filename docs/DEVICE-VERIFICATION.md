@@ -1821,3 +1821,68 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
     - `hidden mine coin center card`
     - `hid mine free-listen card (com.kugou.android.app.mine.tile.h#tb -> GONE)`
   - `logcat -b crash -d` 为空；截图确认「会员中心」卡片、空框及分割线全部消失，顶部资料卡与下方「我喜欢 / 本地/云盘 / 听书 / 已购 / 全部」间距正常。
+
+## 22.0.0 首页顶部栏目被启动推送加回「年报」：定位与第二道闸门（2026-12-22，22.0.0 / 22009）
+
+### 现场
+
+- 用户反馈升级 22.0.0 后首页顶部栏目出现「年报」，并补充「这个 tab 是在启动时服务器推的，推送时间也不确定」以及可以切换标准/简洁模式。
+- 21:09 Frida attach 读到的状态：`g=[推荐703, 福利1001, 年报518003]`、`i=[推荐703, K歌989, 福利1001, 年报518003]`、`f=34`；
+  `files/tag_file_v20_v2/-1996000067`（`user_ting_tag`）4 条均为 `is_custom=1`。
+  21:12 切到标准模式后顶部显示 `[推荐, K歌, 福利, 年报]`，20:56 的 `kugouhook.log` 在 20:33 / 20:56 两次启动都显示
+  `kept edited home tabs: skipped 4 server custom tab(s)`——20.9.4 加的 `s0.b` 闸门一直在触发，新栏目还是进了 g/i。
+- 历史日志：`12-20 15:02:29` 升级后首启 `defer hook home.tabCustomGuard: symbol scan pending`，`15:02:39.199` 符号扫描完成并装上
+  `home.tabCustomGuard -> s0#b`，`15:02:40.019` 第一次 `kept edited home tabs: skipped 3 server custom tab(s)`；
+  `12-21 20:12` 会话始终是 `skipped 3`；`12-22 20:33:42` 起变成 `skipped 4`，`20:56` 首启仍是 4。
+  说明 `skipped 3→4` 不是 `s0.b` 闸门失效，而是仍有另一条写入路径。
+- `rust_ASC`：`findrefs string "年报"` 在 22.0.0 APK 无命中（服务端下发）；`TingTabManager` 各方法与 20.9.4 同名同签名
+  （仅 4 处 `kotlin.jvm.internal.d0→m0` 的参数类型差异）。
+- 现场 trace（`frida/js/tmp_tab_trace22.js`，挂在已运行的 pid 65528 上，记录 R1/c2/S1/w1/Z1）：
+  下拉刷新（`13:09:24Z`）→ `R1(34 条)` → `c2(p10=true, p11=null, p12=false)` → `S1(p21=null, p22=false)` →
+  `w1(p12=true, p11=4 条[推荐,K歌,福利,年报], p10=Q()=34 条, result=4 条)` → `Z1(src="full_config_save", p11=null, list=4 条)`。
+  我们让 `s0.b` 返回空之后，R1 仍走 `defer_to_full_config` → `d2` → `c2` → `S1` → `w1` → `Z1` 落盘。
+- 反编译 22009 的 `w1`：`p12=true`（已自定义）时先以 `p11=n0()`（本地 `i` 的副本）映射进 `p9`（响应全量列表），
+  再对 `p9` 中 `status==1` 且 `!p10.contains && !result.contains` 的实体按 `sort-1` 插回；
+  这条 defer 路径的 `p10 = Q()`，即本地全量缓存 `f`（可能是前一天的持久化内容）。启动时服务端新推的「年报」不在旧 `f` 里，就会被插回；
+  同一进程里 `f` 被这轮响应更新后，再刷新就看不到它「再次被加」——这与「启动时服务端推、时间不确定」的现象一致。
+- **直接复现（Frida，不改代码）**：先用宿主自己的 `f2(list, "frida_verify_hide")`（与设置页保存同一个方法）去掉「年报」→
+  `g=[推荐,福利]`、`i=[推荐,K歌,福利]`；再把内存静态字段 `f` 里的「年报」删掉（33 条，模拟启动时从磁盘加载的旧全量缓存）。
+  - 不装新闸门时下拉刷新：`w1` 的 `result` 变为 `[推荐,K歌,福利,年报]`，`g=[推荐,福利,年报]`、`i=[推荐,K歌,福利,年报]`——年报被插回。
+  - 同样（隐藏年报 + stale f）装上实验性 `c2` 闸门（`p10==true && p2()==true` 时不 proceed）再刷新：
+    `g=[推荐,福利]`、`i=[推荐,K歌,福利]`、`f` 仍 33 条，年报没有被写回。
+
+### 修复
+
+- `HomeTabCustomGuardFeature` 保留原 `home.tabCustomGuard`（`s0.b`，DexKit 第 43 个符号 `tabCustomTabsFilterMethod`），
+  新增 `installApplyGuard`（hook `home.tabCustomGuard.apply`）：
+  - 按「`com.kugou.android.app.tabting.x.manager.TingTabManager` 内唯一的实例方法 `void (List, boolean, List, boolean)`」
+    反射定位（22.0.0 实测为 `c2`），并反射取 `p2()Z`；不写混淆方法名、不看宿主版本号。
+  - 仅当第二参 `fromResponse` 为 `true`（R1 经默认参数的应用路径）且 `p2()` 为真（用户已自定义）时不 proceed、直接返回（void），
+    日志 `kept edited home tabs: ignored server tab update`；本轮不写 `f/g/i/user_ting_tag`。
+  - `p2()==false`（没自定义过的新用户）原样 proceed；「恢复默认」`Q1()` 经 `d2` 传的第二参为 `false`，走原逻辑；
+    设置页自己的增删走 `f2/g2 → e2 → Z1`，不经过 `c2`。
+  - 纯反射、不依赖 DexKit 符号，因此宿主升级后首启 `symbols: source=pending` 的符号扫描期间也能立即安装，
+    不受启动推送时机影响。找不到 `c2`/`p2` 时 `reportLoss` 并 fail-open。
+- 构建：`.\gradlew.bat --offline :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest` → `BUILD SUCCESSFUL in 56s`
+  （98 tasks 23 executed）。产物 `app-debug.apk` 5628138B、`app-release.apk` 3613486B，两者 dex 内均确认含 `home.tabCustomGuard.apply`。
+
+### 真机验收（Debug → Release）
+
+- Debug（`lastUpdateTime=2026-12-22 21:26:33`，v0.2.2 / versionCode 11）冷启动 pid `13509`：
+  - `host versionCode=22009`、`host baseline=22009 32 features`、`symbols: source=cache resolved=43/43 scanMs=4308`
+  - `hook installed: home.tabCustomGuard.apply -> com.kugou.android.app.tabting.x.manager.TingTabManager#c2`
+  - `hook installed: home.tabCustomGuard -> com.kugou.android.app.tabting.x.manager.s0#b`
+  - `host baseline updated (baseline=22009 32 features): features=32/32 enabled (disabled=4)`、`install summary: hooks installed=86 skipped=0`
+  - 启动响应 3 次成对命中（21:26:45.660 / 46.335 / 46.852）：每次 `kept edited home tabs: skipped 3 server custom tab(s)`
+    紧接 `kept edited home tabs: ignored server tab update`。
+  - 之后 Frida 读状态 `g=[推荐,福利]`、`i=[推荐,K歌,福利]`、`f=34`（全量里仍有「年报」，但没写进 `i/g`）；
+    截图 `_artifacts/tabs22/after_debug_cold.png` 顶部只有「推荐 福利」。
+  - 核心操作：点击「福利」→ 切回「推荐」→ 下拉刷新；21:28:11.395/396 再次成对命中，状态仍 `g=[推荐,福利]`、
+    `i=[推荐,K歌,福利]`；截图 `_artifacts/tabs22/after_debug_refresh.png`。该 debug 会话日志（第 8962 行起）无 WARN/ERROR/REGRESSION。
+- Release（`lastUpdateTime=2026-12-22 21:28:52`，v0.2.2 / versionCode 11）冷启动 pid `15961`：
+  - `flags: ... file=[reward.autoClaim=1]`（设备 `cache/kugouhook.flags` 只有这一项；cache 下无 `kugouhook.audit`，`ls ... | grep -c audit` = 0）
+  - `symbols: source=cache resolved=43/43 scanMs=4308` → 两条 `hook installed`（`...TingTabManager#c2`、`...s0#b`）→
+    `install summary: hooks installed=86 skipped=0`、`features=32/32 enabled (disabled=4)`，无 REGRESSION / lost / WARN / ERROR。
+  - 21:29:06.278/279 与 06.892/896 两次 `skipped 3 server custom tab(s)` + `ignored server tab update`。
+  - 冷启动后状态 `g=[推荐,福利]`、`i=[推荐,K歌,福利]`、`f=34`；截图 `_artifacts/tabs22/final_release_home.png`
+    顶部只有「推荐 福利」。`logcat -b crash -d` 在验证窗口内没有与酷狗相关的条目。
