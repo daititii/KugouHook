@@ -97,10 +97,14 @@ struct EngineState {
     bool preRollHasPrevPts = false;
     std::vector<uint8_t> preRollBuf; // rolling 15ms audio right before point A
     std::vector<uint8_t> ringBuf;
+    std::vector<uint8_t> rawTailBuf;   // unbaked original [B - 15ms, B) for bit-exact final loop -> Outro
+    std::vector<uint8_t> outroHeadBuf; // original [B, B + rem) from straddling B packet on entry
 
     // Looping state
     void* loopSelf = nullptr;
     size_t ringCursor = 0;
+    size_t outroHeadCursor = 0;
+    bool drainingOutroHead = false;
     int64_t loopBasePtsUs = 0;
     uint64_t loopTotalBytesWritten = 0;
     int64_t loopWraps = 0;
@@ -369,8 +373,10 @@ void crossfadeFrames(
 void bakeTailCrossfade(
     std::vector<uint8_t>& ringBuf,
     const std::vector<uint8_t>& preRoll,
-    int bytesPerSample
+    int bytesPerSample,
+    std::vector<uint8_t>* outRawTail = nullptr
 ) {
+    if (outRawTail) outRawTail->clear();
     const int bytesPerFrame = kChannels * bytesPerSample;
     if (bytesPerFrame <= 0 || ringBuf.size() < static_cast<size_t>(bytesPerFrame) * 8) return;
 
@@ -383,6 +389,9 @@ void bakeTailCrossfade(
     uint8_t* tailPtr = ringBuf.data() + (ringBuf.size() - xfBytes);
     const uint8_t* prePtr = preRoll.data() + (preRoll.size() - xfBytes);
 
+    if (outRawTail) {
+        outRawTail->assign(tailPtr, tailPtr + xfBytes);
+    }
     crossfadeFrames(tailPtr, prePtr, xfFrames, bytesPerSample);
     LOGI("baked %zu-frame cosine pre-roll crossfade into ring tail (bps=%d)", xfFrames, bytesPerSample);
 }
@@ -403,54 +412,97 @@ int32_t writeRingPacketLocked(uint8_t* rv, int32_t len, int64_t* outPtsUs) {
         gLastPtsUs.store(virtualPts, std::memory_order_relaxed);
     }
 
+    auto finishLoopToPassthrough = [&]() {
+        gState.mode = kModePassthrough;
+        gState.loopSelf = nullptr;
+        gState.drainingOutroHead = false;
+        gState.outroHeadCursor = 0;
+        gFastMode.store(kModePassthrough, std::memory_order_release);
+        gLoopDisplayPosMs.store(-1, std::memory_order_release);
+        gCaptureActive.store(false, std::memory_order_release);
+        gLoopCompleted.store(true, std::memory_order_release);
+        LOGI("completed %lld/%lld loops at point B -> bit-exact outro passthrough (outroHead=%zu)",
+             static_cast<long long>(gState.loopWraps),
+             static_cast<long long>(gState.maxLoopWraps),
+             gState.outroHeadBuf.size());
+    };
+
     size_t remaining = static_cast<size_t>(len);
     size_t dstOff = 0;
     while (remaining > 0) {
+        if (gState.drainingOutroHead) {
+            if (gState.outroHeadCursor >= gState.outroHeadBuf.size()) {
+                finishLoopToPassthrough();
+                break;
+            }
+            const size_t avail = gState.outroHeadBuf.size() - gState.outroHeadCursor;
+            const size_t chunk = (remaining < avail) ? remaining : avail;
+            std::memcpy(rv + dstOff, gState.outroHeadBuf.data() + gState.outroHeadCursor, chunk);
+            gState.outroHeadCursor += chunk;
+            dstOff += chunk;
+            remaining -= chunk;
+            if (gState.outroHeadCursor >= gState.outroHeadBuf.size()) {
+                finishLoopToPassthrough();
+                break;
+            }
+            continue;
+        }
+
         if (gState.ringCursor >= ringSize) {
             gState.ringCursor = 0;
             gState.loopWraps++;
             if (gState.maxLoopWraps > 0 && gState.loopWraps >= gState.maxLoopWraps) {
-                // Finished N full loops right at point B -> seamlessly exit to PASSTHROUGH
-                // so the frozen underlying decoder resumes at point B and plays the real Outro!
-                gState.mode = kModePassthrough;
-                gState.loopSelf = nullptr;
-                gFastMode.store(kModePassthrough, std::memory_order_release);
-                gLoopDisplayPosMs.store(-1, std::memory_order_release);
-                gCaptureActive.store(false, std::memory_order_release);
-                gLoopCompleted.store(true, std::memory_order_release);
-                LOGI("completed %lld/%lld loops at point B -> seamless outro passthrough",
-                     static_cast<long long>(gState.loopWraps),
-                     static_cast<long long>(gState.maxLoopWraps));
+                if (!gState.outroHeadBuf.empty()) {
+                    gState.drainingOutroHead = true;
+                    gState.outroHeadCursor = 0;
+                    continue;
+                }
+                finishLoopToPassthrough();
                 break;
             }
         }
-        const size_t avail = ringSize - gState.ringCursor;
-        const size_t chunk = (remaining < avail) ? remaining : avail;
-        std::memcpy(rv + dstOff, gState.ringBuf.data() + gState.ringCursor, chunk);
+
+        // On the final finite loop, emit the original unbaked [B-15ms, B) tail so B->Outro is bit-exact!
+        const bool isFinalLoop = (gState.maxLoopWraps > 0 && (gState.loopWraps + 1) >= gState.maxLoopWraps);
+        const size_t rawTailLen = gState.rawTailBuf.size();
+        const size_t rawTailStart = (isFinalLoop && rawTailLen > 0 && rawTailLen <= ringSize)
+            ? (ringSize - rawTailLen)
+            : ringSize;
+
+        size_t chunk = 0;
+        if (gState.ringCursor < rawTailStart) {
+            const size_t avail = rawTailStart - gState.ringCursor;
+            chunk = (remaining < avail) ? remaining : avail;
+            std::memcpy(rv + dstOff, gState.ringBuf.data() + gState.ringCursor, chunk);
+        } else {
+            const size_t tailOff = gState.ringCursor - rawTailStart;
+            const size_t avail = ringSize - gState.ringCursor;
+            chunk = (remaining < avail) ? remaining : avail;
+            std::memcpy(rv + dstOff, gState.rawTailBuf.data() + tailOff, chunk);
+        }
         gState.ringCursor += chunk;
         dstOff += chunk;
         remaining -= chunk;
+
         if (gState.ringCursor >= ringSize) {
             gState.ringCursor = 0;
             gState.loopWraps++;
             if (gState.maxLoopWraps > 0 && gState.loopWraps >= gState.maxLoopWraps) {
-                gState.mode = kModePassthrough;
-                gState.loopSelf = nullptr;
-                gFastMode.store(kModePassthrough, std::memory_order_release);
-                gLoopDisplayPosMs.store(-1, std::memory_order_release);
-                gCaptureActive.store(false, std::memory_order_release);
-                gLoopCompleted.store(true, std::memory_order_release);
-                LOGI("completed %lld/%lld loops at point B -> seamless outro passthrough",
-                     static_cast<long long>(gState.loopWraps),
-                     static_cast<long long>(gState.maxLoopWraps));
+                if (!gState.outroHeadBuf.empty()) {
+                    gState.drainingOutroHead = true;
+                    gState.outroHeadCursor = 0;
+                    continue;
+                }
+                finishLoopToPassthrough();
                 break;
             }
         }
     }
     gState.loopTotalBytesWritten += static_cast<uint64_t>(dstOff);
     if (gState.mode == kModeLooping) {
+        const size_t displayCursor = gState.drainingOutroHead ? ringSize : gState.ringCursor;
         const int64_t displayUs = gState.loopBasePtsUs +
-            static_cast<int64_t>((static_cast<double>(gState.ringCursor) * 1000000.0) / bytesPerSec);
+            static_cast<int64_t>((static_cast<double>(displayCursor) * 1000000.0) / bytesPerSec);
         gLoopDisplayPosMs.store(displayUs / 1000, std::memory_order_release);
     }
     return static_cast<int32_t>(dstOff);
@@ -483,6 +535,17 @@ void enterLoopingAtPacketLocked(
     const int bytesPerFrame = kChannels * bps;
     const size_t ulen = static_cast<size_t>(len);
     const size_t rem = (take < ulen) ? (ulen - take) : 0;
+
+    // Save the exact original [B, B + rem) bytes already consumed from orig() so that
+    // after N finite loops we can emit [B-15ms, B) + [B, B+rem) and hand off to orig()
+    // at [B+rem, ...) with zero skipped samples and zero click!
+    if (rem > 0) {
+        gState.outroHeadBuf.assign(rv + take, rv + take + rem);
+    } else {
+        gState.outroHeadBuf.clear();
+    }
+    gState.outroHeadCursor = 0;
+    gState.drainingOutroHead = false;
 
     const bool usePreFade = (take >= rem) &&
         (take >= static_cast<size_t>(bytesPerFrame) * 4) &&
@@ -829,8 +892,8 @@ uint8_t* hookedQss(void* self, int32_t* outLen, int64_t* outPtsUs, int64_t* outA
                 return rv;
             }
 
-            // Bake smooth 15ms cosine pre-roll crossfade into ringBuf tail so every B->A wrap has zero pop!
-            bakeTailCrossfade(gState.ringBuf, gState.preRollBuf, gState.bytesPerSample);
+            // Bake smooth 15ms cosine pre-roll crossfade into ringBuf tail (saving raw tail for B->Outro!)
+            bakeTailCrossfade(gState.ringBuf, gState.preRollBuf, gState.bytesPerSample, &gState.rawTailBuf);
 
             enterLoopingAtPacketLocked(self, rv, len, outLen, outPtsUs, pts, take, xfBytes, sr, "exact B");
             return rv;
@@ -1007,6 +1070,12 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeSetPassthrough(JNIE
     gState.preRollBuf.clear();
     gState.preRollBuf.shrink_to_fit();
     gState.preRollHasPrevPts = false;
+    gState.rawTailBuf.clear();
+    gState.rawTailBuf.shrink_to_fit();
+    gState.outroHeadBuf.clear();
+    gState.outroHeadBuf.shrink_to_fit();
+    gState.outroHeadCursor = 0;
+    gState.drainingOutroHead = false;
     gState.ringBuf.clear();
     gState.ringBuf.shrink_to_fit();
     gState.ringCursor = 0;
@@ -1098,6 +1167,9 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeRearmKeepingRing(JN
     gState.ringPreloaded = true;
     gState.loopSelf = nullptr;
     gState.ringCursor = 0;
+    gState.outroHeadBuf.clear();
+    gState.outroHeadCursor = 0;
+    gState.drainingOutroHead = false;
     gState.loopTotalBytesWritten = 0;
     gState.loopWraps = 0;
     gState.mode = kModeArmedCapture;
@@ -1131,6 +1203,10 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeArmCapture(
     gState.preRollHasPrevPts = false;
     gState.preRollBuf.clear();
     gState.ringBuf.clear();
+    gState.rawTailBuf.clear();
+    gState.outroHeadBuf.clear();
+    gState.outroHeadCursor = 0;
+    gState.drainingOutroHead = false;
     gState.ringCursor = 0;
     gState.loopTotalBytesWritten = 0;
     gState.loopWraps = 0;
@@ -1197,6 +1273,7 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeLoadRingFromFile(
 
     // Read 15ms pre-roll right before startFrame and bake smooth cosine crossfade into ring tail
     std::vector<uint8_t> loadedPreRoll;
+    std::vector<uint8_t> loadedRawTail;
     const int64_t xfFrames = (static_cast<int64_t>(sr) * kCrossfadeMs) / 1000;
     const int64_t preFrames = std::min(startFrame, xfFrames);
     if (preFrames >= 4) {
@@ -1206,7 +1283,7 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeLoadRingFromFile(
             const size_t gotPre = std::fread(loadedPreRoll.data(), 1, preBytes, fp);
             const size_t alignedPre = gotPre - (gotPre % static_cast<size_t>(bytesPerFrame));
             loadedPreRoll.resize(alignedPre);
-            bakeTailCrossfade(buf, loadedPreRoll, bps);
+            bakeTailCrossfade(buf, loadedPreRoll, bps, &loadedRawTail);
         } else {
             loadedPreRoll.clear();
         }
@@ -1223,6 +1300,10 @@ Java_dev_kugou_kugouhook_seamless_SeamlessNativeBridge_nativeLoadRingFromFile(
     gState.preRollHasPrevPts = false;
     gState.preRollBuf = std::move(loadedPreRoll);
     gState.ringBuf = std::move(buf);
+    gState.rawTailBuf = std::move(loadedRawTail);
+    gState.outroHeadBuf.clear();
+    gState.outroHeadCursor = 0;
+    gState.drainingOutroHead = false;
     gState.ringPreloaded = true;
     gState.loopSelf = nullptr;
     gState.ringCursor = 0;
