@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 树里，必须通过 `evaluateJavascript` 注入声明式 CSS 与观察者脚本隐藏：
  * - 「歌曲权益推荐」标题（`SongMemoryCard_sectionLabel` / `SongMemoryCard_heroTitle` 变体）与三行容器
  *   `[data-module="sound_quality_effect"]`（清完若仅剩空壳则可逆折叠 `[data-module="song_memory"]`）
- * - 今日听歌卡片里的「1.5 倍加速」黄色药丸
+ * - 今日听歌卡片里的「N 倍加速」黄色药丸（`UserListenCard_svipPill` / `1.5倍加速`、`2倍加速` 等）
  * - 用户名旁的 VIP 徽标（`UserListenCard_vipIconWrap` / `img[alt="VIP"]`）
  * - 「单曲购买 · 购买单曲，永久拥有 / 去购买」所在 `section`
  *
@@ -127,7 +127,7 @@ class SidebarWebPromoFeature : Feature {
         /**
          * 声明式样式优先 + 合并观察者兜底动态文案：
          * - 先注入 `<style id="__kgSidebarPromoCss">`，属性/类名前缀确定的节点首帧即生效、不闪烁；
-         * - 需要按 `textContent` 判断的节点（标题变体、1.5 倍加速药丸、单曲购买 section）在 120ms
+         * - 需要按 `textContent` 判断的节点（标题变体、加速药丸文案兜底、单曲购买 section）在 120ms
          *   合并的 `MutationObserver`（`childList` + `subtree` + `characterData`）里隐藏，不做 60 秒轮询；
          * - 空壳折叠不用 `getBoundingClientRect()`（避免强制回流与慢网下永久误藏），改为仅当卡片内确实
          *   存在被清掉的推广块且剩余子元素无可见文本时折叠，并在数据补齐时自动恢复显示。
@@ -140,7 +140,7 @@ class SidebarWebPromoFeature : Feature {
                 if (!target) return;
                 var style = document.createElement('style');
                 style.id = '__kgSidebarPromoCss';
-                style.textContent = '[data-module="sound_quality_effect"],[class*="UserListenCard_vipIconWrap"],img[alt="VIP"]{display:none !important;}';
+                style.textContent = '[data-module="sound_quality_effect"],[class*="UserListenCard_vipIconWrap"],[class*="UserListenCard_svipPill"],img[alt="VIP"]{display:none !important;}';
                 target.appendChild(style);
               }
               if (window.__kgSidebarPromo) { window.__kgSidebarPromo(); return 'refresh'; }
@@ -179,7 +179,7 @@ class SidebarWebPromoFeature : Feature {
                 }
                 all = document.querySelectorAll('span');
                 for (i = 0; i < all.length; i++) {
-                  if ((all[i].textContent || '').replace(/\s+/g, '') !== '1.5倍加速') continue;
+                  if (!/^\d+(?:\.\d+)?倍加速$/.test((all[i].textContent || '').replace(/\s+/g, ''))) continue;
                   var node = all[i], guard = 0;
                   while (node && guard < 5) {
                     if (node.getAttribute && node.getAttribute('role') === 'button') {

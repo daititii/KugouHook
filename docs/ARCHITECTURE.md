@@ -647,6 +647,9 @@ hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `Arr
 | 「我喜欢」「最近播放」顶部轮播条（VIP 空框 / AIK / 红心雷达 / 蓝宠唤醒） | 20.8.8 `pe2.d1#t(List)` 传入空列表 + `pe2.i2#a()` 关 AB；20.6.4 `w92.f#a` 跳过挂载 | ✅ `FavBannerCarouselFeature` |
 | 歌单详情页「AI智能推荐相似歌曲 / 去听听」横条 | 未混淆类 `AiRecUtil#n(boolean)` 唯一 `(boolean) -> boolean` 签名返回 `false` | ✅ `PlaylistAiRecommendFeature` |
 | 首页下拉刷新「推荐内容免费听」提示条 | `KG11RefreshingLoadingView#showMessageTip` / `TingRecPullToLoadView#c` / `TingRecPullToRefreshRecyclerView` 按文案拦截并使 `onDelayCompleting` 返回 `0L` | ✅ `HomeRefreshTipFeature` |
+| 听书播放页左上角「限时会员优惠」胶囊 | `PlayerLBookVipOverdueTopGuideButtonView#setVisibility(int)` 强制改写为 `GONE` | ✅ `PlayerPromoFeature` |
+| 听书播放页中部「体验全新听书音效」引导条 | `PlayerTopViewDelegate` 唯一 `(boolean, String, boolean) -> void`（`#H`）按文案跳过，保留正常音效标签 | ✅ `PlayerPromoFeature` |
+| 听书播放页右侧「仅需￥1」黄皮 VIP 按钮 | 全 APK 唯一使用的 `GlowImageView#onAttachedToWindow()` 向上 3 层定位外层 `LinearLayout` 并交由 `ViewVisibilityGuard` 固定为 `GONE` | ✅ `PlayerPromoFeature` |
 
 「首页听书卡开通入口」的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
 整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点；`ProgramBean#canShowLBookVipEntrance`
@@ -680,7 +683,7 @@ hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `Arr
 | 「歌曲权益推荐」标题 | 两个变体各一个类名前缀：`SongMemoryCard_sectionLabel`（有回忆统计时）/ `SongMemoryCard_heroTitle`（只剩权益时），再用文本确认 |
 | 权益三行 | `<style>` 声明 `[data-module="sound_quality_effect"]` 首帧隐藏（不依赖行数与顺序） |
 | 权益块空壳 | 不用 `getBoundingClientRect()`（避免强制回流与慢网下误藏），仅在确认卡片内清除了推广块且其余子节点无可见文本时可逆折叠 `[data-module="song_memory"]` |
-| 「1.5 倍加速」药丸 | 文案定位 → 最近的 `role="button"` |
+| 「N 倍加速」药丸 | `<style>` 声明 `[class*="UserListenCard_svipPill"]` 首帧隐藏，动态文案兜底正则 `/^\d+(?:\.\d+)?倍加速$/` → 最近的 `role="button"` |
 | 用户名旁 VIP 徽标 | 图片无文字：`<style>` 隐藏 `[class*="UserListenCard_vipIconWrap"]` 与 `img[alt="VIP"]` 并向上藏外层 `role="button"` |
 | 「单曲购买 / 去购买」 | 藏它所在的 `section`（`SingerMemoryCard` 内） |
 

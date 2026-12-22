@@ -1822,6 +1822,39 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
     - `hid mine free-listen card (com.kugou.android.app.mine.tile.h#tb -> GONE)`
   - `logcat -b crash -d` 为空；截图确认「会员中心」卡片、空框及分割线全部消失，顶部资料卡与下方「我喜欢 / 本地/云盘 / 听书 / 已购 / 全部」间距正常。
 
+## 侧栏 H5「2 倍加速」与听书播放页 3 处推广清理（2026-12-22，宿主 22.0.0 / 22009）
+
+### 1. 右滑侧栏 H5「2 倍加速」药丸
+
+- **原因**：`SidebarWebPromoFeature` 原先仅按严格文本 `'1.5倍加速'` 匹配，宿主/账号显示为 `2倍加速`（节点仍为 `div.UserListenCard_svipPill__3ZLj-[role="button"] > span.UserListenCard_svipText__5chpo`）时漏拦。
+- **改动**：声明式 `<style>` 增加 `[class*="UserListenCard_svipPill"]`（首帧隐藏、不依赖倍数文案），动态文案兜底改为正则 `/^\d+(?:\.\d+)?倍加速$/`。
+
+### 2. 听书播放页 3 处入口（`PlayerPromoFeature`）
+
+- **左上角「限时会员优惠」胶囊**（`vip.ui.lbookTopVipGuide`）：
+  - 控件为专用促销视图 `com.kugou.android.app.player.domain.func.title.PlayerLBookVipOverdueTopGuideButtonView`（`20.8.8` / `20.9.4` / `22.0.0` 存在，`20.6.4` 无此类）。
+  - 拦截 `setVisibility(int)`，非 `GONE` 时改传 `View.GONE` 执行原方法，保留宿主自身状态回调。
+- **中部「体验全新听书音效」引导条**（`vip.ui.playerTopSoundEffectGuide`）：
+  - 复用 `PlayerTopEQView` 的正常音效标签（不可整体隐藏视图）；`findrefs string "体验全新听书音效"` 在 `20.6.4` / `20.8.8` / `20.9.4` / `22.0.0` 均全 DEX 唯一命中（`20.8.8+` 为 `PlayerTopViewDelegate#G` → `H(boolean, String, boolean)`）。
+  - 按 `PlayerTopViewDelegate` 唯一签名 `(Z, String, Z)V` 定位 `#H`，仅在 `args[1]` 含 `"体验全新听书音效"` 时跳过，正常「音效」标签保留。
+- **右侧「仅需￥1」黄皮 VIP 按钮**（`vip.ui.lbookRightVipEntry`）：
+  - 经 `LBMoreStoryLayout` 内的 `0x7f0ab24a`（`ege1`）由 `p80.e#F1` 绑定（`20.6.4` `s60.d#B1`、`20.8.8` `o90.e#F1`、`20.9.4` `g80.e#F1`）；`com.kugou.android.audiobook.novel.widget.GlowImageView` 在四版 APK 中均仅用于这一处按钮。
+  - 在 `GlowImageView#onAttachedToWindow()` 后向上 3 层定位外层 `LinearLayout`（`FrameLayout` → `LinearLayout` → `LinearLayout`，`childCount >= 2`）并交由 `ViewVisibilityGuard` 登记隐藏为 `GONE`，不依赖混淆类名或写死资源 ID。
+
+### 构建、单测与 Release 真机验收（`1b862d7c`，`app-release.apk`）
+
+- `.\gradlew.bat --offline :app:testDebugUnitTest :app:assembleRelease --no-daemon` → `BUILD SUCCESSFUL in 51s`（无失败用例）。
+- 冷启动与实机日志：
+  - `hook installed: vip.ui.lbookTopVipGuide -> com.kugou.android.app.player.domain.func.title.PlayerLBookVipOverdueTopGuideButtonView#setVisibility`
+  - `hook installed: vip.ui.playerTopSoundEffectGuide -> com.kugou.android.app.player.domain.func.view.PlayerTopViewDelegate#H`
+  - `hook installed: vip.ui.lbookRightVipEntry -> com.kugou.android.audiobook.novel.widget.GlowImageView#onAttachedToWindow`
+  - `host baseline updated (baseline=22009 32 features): features=32/32 enabled (disabled=4)`
+  - `install summary: hooks installed=89 skipped=0`
+  - `suppressed audiobook sound effect guide (PlayerTopViewDelegate#H)`
+  - `suppressed audiobook player top VIP guide (PlayerLBookVipOverdueTopGuideButtonView -> GONE)`
+  - `sidebar web promo hide injected (PlayerLeftSlideWebFragment)`
+- 截图与用户复核：`logcat -b crash -d` 为空；听书播放页左上角「限时会员优惠」、中部「体验全新听书音效」（正常「音效」标签保留）、右侧「仅需￥1」（挂载时容器初始为 `GONE`，由 `ViewVisibilityGuard#hideBadge` 静默登记拦截，未打印首次 `hidden` 日志）均已消失，右滑侧栏 H5「2 倍加速」黄色药丸已消失。
+
 ## 22.0.0 首页顶部栏目被启动推送加回「年报」：定位与第二道闸门（2026-12-22，22.0.0 / 22009）
 
 ### 现场

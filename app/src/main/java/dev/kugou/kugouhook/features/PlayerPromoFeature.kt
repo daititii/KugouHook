@@ -38,6 +38,9 @@ class PlayerPromoFeature(
     private val seenPendant = AtomicBoolean()
     private val seenMenuPrompt = AtomicBoolean()
     private val seenLimitTimeBanner = AtomicBoolean()
+    private val seenLBookTopVip = AtomicBoolean()
+    private val seenLBookSoundEffectGuide = AtomicBoolean()
+    private val seenLBookRightVip = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
         guard.ensureInstalled(ctx)
@@ -52,6 +55,9 @@ class PlayerPromoFeature(
         installQueueVipBanner(ctx)
         installMenuListenPrompt(ctx)
         installPlayerMedalPopup(ctx)
+        installLBookTopVipGuide(ctx)
+        installLBookSoundEffectGuide(ctx)
+        installLBookRightVipEntry(ctx)
     }
 
     /**
@@ -307,6 +313,90 @@ class PlayerPromoFeature(
         }
     }
 
+    /**
+     * 听书播放页左上角「限时会员优惠 / 特惠价续费 / 特惠价开通」胶囊。
+     * 该视图为单一用途促销控件，重写 `setVisibility(int)` 参数为 `GONE`，保留宿主自身状态回调。
+     */
+    private fun installLBookTopVipGuide(ctx: FeatureContext) {
+        val hookId = "vip.ui.lbookTopVipGuide"
+        val viewCls = ctx.resolver.findClass(LBOOK_TOP_VIP_GUIDE_CLASS) ?: return
+        val setVisibility = ctx.resolver.findExactVoid(viewCls, "setVisibility", Integer.TYPE)
+        if (setVisibility == null) {
+            ctx.hooks.reportLoss(hookId, "PlayerLBookVipOverdueTopGuideButtonView#setVisibility(int) not found")
+            return
+        }
+        ctx.hooks.install(hookId, setVisibility, requireVoid = true) { chain ->
+            if ((chain.args.getOrNull(0) as? Int) != View.GONE) {
+                if (seenLBookTopVip.compareAndSet(false, true)) {
+                    ctx.log.info("suppressed audiobook player top VIP guide (PlayerLBookVipOverdueTopGuideButtonView -> GONE)")
+                }
+                chain.proceed(arrayOf(View.GONE))
+            } else {
+                chain.proceed()
+            }
+        }
+    }
+
+    /**
+     * 听书播放页中部「体验全新听书音效」引导条。
+     * 复用 `PlayerTopEQView` 的正常音效标签，因此不隐藏整个视图，只在唯一签名的
+     * `PlayerTopViewDelegate#H(boolean, String, boolean)` 入口拦截「体验全新听书音效」文案与动画。
+     */
+    private fun installLBookSoundEffectGuide(ctx: FeatureContext) {
+        val hookId = "vip.ui.playerTopSoundEffectGuide"
+        val delegateCls = ctx.resolver.findClass(PLAYER_TOP_VIEW_DELEGATE_CLASS) ?: return
+        val b = java.lang.Boolean.TYPE
+        val startGuide = ctx.resolver.findUniqueMethod(delegateCls) { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnType == java.lang.Void.TYPE &&
+                m.parameterCount == 3 &&
+                m.parameterTypes[0] == b &&
+                m.parameterTypes[1] == String::class.java &&
+                m.parameterTypes[2] == b
+        }
+        if (startGuide == null) {
+            ctx.hooks.reportLoss(hookId, "PlayerTopViewDelegate guide method (Z,String,Z)V not found")
+            return
+        }
+        ctx.hooks.install(hookId, startGuide, requireVoid = true) { chain ->
+            val label = chain.args.getOrNull(1) as? String
+            if (label != null && label.contains("体验全新听书音效")) {
+                if (seenLBookSoundEffectGuide.compareAndSet(false, true)) {
+                    ctx.log.info("suppressed audiobook sound effect guide (${delegateCls.simpleName}#${startGuide.name})")
+                }
+                return@install null
+            }
+            chain.proceed()
+        }
+    }
+
+    /**
+     * 听书播放页右侧「仅需￥1」黄皮 VIP 按钮（`LBMoreStoryLayout` 内的 `this.G` 容器）。
+     * `GlowImageView` 在全 APK 仅用于这一处按钮，挂载后向上 3 层定位外层 `LinearLayout`
+     * 交由 [ViewVisibilityGuard] 固定为 `GONE`，避免依赖混淆类 `p80.e` 或写死资源 ID。
+     */
+    private fun installLBookRightVipEntry(ctx: FeatureContext) {
+        val hookId = "vip.ui.lbookRightVipEntry"
+        val glowCls = ctx.resolver.findClass(LBOOK_GLOW_IMAGE_VIEW_CLASS) ?: return
+        val onAttached = ctx.resolver.findExactVoid(glowCls, "onAttachedToWindow")
+        if (onAttached == null) {
+            ctx.hooks.reportLoss(hookId, "GlowImageView#onAttachedToWindow() not found")
+            return
+        }
+        ctx.hooks.install(hookId, onAttached, requireVoid = true) { chain ->
+            val result = chain.proceed()
+            val glow = chain.thisObject as? View
+            val frame = glow?.parent as? android.widget.FrameLayout
+            val inner = frame?.parent as? android.widget.LinearLayout
+            val container = inner?.parent as? android.widget.LinearLayout
+            if (container != null && container.childCount >= 2) {
+                guard.registerBadgeId(container.id)
+                guard.hideBadge(container, seenLBookRightVip, "audiobook player right VIP entry", ctx.log)
+            }
+            result
+        }
+    }
+
     private fun installFeeBanner(ctx: FeatureContext) {
         val hookId = "vip.ui.feeBanner"
         val delegate = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_STRENGTHEN_DELEGATE)
@@ -500,6 +590,12 @@ class PlayerPromoFeature(
 
     private companion object {
         const val PLAYER_LISTEN_PANEL_CLASS = "com.kugou.android.app.player.musicpkg.PlayerListenPanel"
+        const val LBOOK_TOP_VIP_GUIDE_CLASS =
+            "com.kugou.android.app.player.domain.func.title.PlayerLBookVipOverdueTopGuideButtonView"
+        const val PLAYER_TOP_VIEW_DELEGATE_CLASS =
+            "com.kugou.android.app.player.domain.func.view.PlayerTopViewDelegate"
+        const val LBOOK_GLOW_IMAGE_VIEW_CLASS =
+            "com.kugou.android.audiobook.novel.widget.GlowImageView"
 
         /** 防重入：置 GONE 会再次进入被 hook 的 `setVisibility`。 */
         val PENDANT_GUARD = ThreadLocal<Unit>()
