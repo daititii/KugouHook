@@ -8,9 +8,8 @@ v0.1.3 就是这样卡住的：上游 Release 正常，站点上仍停在 v0.1.2
 ## 一次完整的发版
 
 ```powershell
-# 1. 改版本号（两处，CI 会比对）
+# 1. 改版本号（单一版本源，app/build.gradle.kts 与 CI 会自动读取校验）
 #    app/src/main/resources/META-INF/xposed/module.prop   version / versionCode
-#    app/build.gradle.kts                                 versionName / versionCode
 
 # 2. 提交推送（只构建，不建 Release）
 git push origin main
