@@ -23,12 +23,14 @@ class PopupAndPendantAdFeature : Feature {
     private val loggedPendantReq = AtomicBoolean()
     private val loggedPet = AtomicBoolean()
     private val loggedPlayerLoad = AtomicBoolean()
+    private val loggedVipOverdue = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
         installMobileWindow(ctx)
         installHomePendant(ctx)
         installTaskCenterPet(ctx)
         installPlayerWidgetLoad(ctx)
+        installVipOverduePopup(ctx)
     }
 
     private fun installMobileWindow(ctx: FeatureContext) {
@@ -121,6 +123,26 @@ class PopupAndPendantAdFeature : Feature {
             }
             if (loggedPlayerLoad.compareAndSet(false, true)) {
                 ctx.log.info("blocked player multi_page_pendant preload (${utilsCls.simpleName}#${loadMethod?.name})")
+            }
+            null
+        }
+    }
+
+    /**
+     * 拦截全部 VIP 到期/即将到期/续费弹窗总分发入口（`useraccount.g0#T(Context, q0)` / `h0#Q`）：
+     * 覆盖「豪华VIP剩1天 / 今日专享优惠 / TOP1歌曲」原生底部弹层（`n83.d`）、H5 到期弹层（`VipOverdueH5DialogUtils`）、
+     * 听书/IoT 与传统续费弹层（`l83.*`/`m83.*`）。不伪造任何会员状态或剩余天数。
+     */
+    private fun installVipOverduePopup(ctx: FeatureContext) {
+        val hookId = "vip.ui.vipOverduePopup"
+        val showMethod = ctx.symbols.vipOverdueDialogShowMethod?.resolve(ctx.resolver)
+        if (showMethod == null) {
+            ctx.hooks.reportLoss(hookId, "vipOverdueDialogShowMethod not resolved (${ctx.symbols.summary()})")
+            return
+        }
+        ctx.hooks.install(hookId, showMethod, requireVoid = true) {
+            if (loggedVipOverdue.compareAndSet(false, true)) {
+                ctx.log.info("blocked VIP overdue popup (${showMethod.declaringClass.name}#${showMethod.name})")
             }
             null
         }

@@ -1919,3 +1919,43 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
   - 21:29:06.278/279 与 06.892/896 两次 `skipped 3 server custom tab(s)` + `ignored server tab update`。
   - 冷启动后状态 `g=[推荐,福利]`、`i=[推荐,K歌,福利]`、`f=34`；截图 `_artifacts/tabs22/final_release_home.png`
     顶部只有「推荐 福利」。`logcat -b crash -d` 在验证窗口内没有与酷狗相关的条目。
+
+## VIP 到期与续费提醒 4 处清理（2026-12-27，宿主 22.0.0 / 22009）
+
+> 均仅拦截界面展示，不伪造任何会员状态或剩余天数。
+
+### 1. 本地歌曲等 5 页加密歌曲 VIP 到期提醒条（`vip.ui.encryptSongBar`）
+
+- **定位**：`"会员1天后过期，续费畅享45首VIP歌曲 / 立即续费"` 由未混淆类 `com.kugou.android.common.delegate.EncryptSongBarDelegate` 控制（文本模板在 `el5.a#l` / `20.6.4` `jf5.a#l`），覆盖 `LocalMusicFragment`、`MyLocalMusicSortedListFragment`、`AbsInvalidMusicFragment`、`DownloadManagerFragment`、`DownloadedManagerFragment` 5 个页面及全部 6 种续费/到期/优惠券分支。
+- **实现**：`PlayerPromoFeature` 拦 `EncryptSongBarDelegate#C()`（`20.6.4`–`22.0.0` 五版同名私有无参 `boolean` 闸门）返回 `false`，走宿主自身 `J(false)` / `callback.c(false)` 隐藏分支；底部「云盘备份」条不受影响。
+- **实测**：`suppressed encrypt-song VIP bar (EncryptSongBarDelegate#C -> false)`，用户真机确认已去除。
+
+### 2. 歌曲「…」更多操作弹窗 VIP 促销条（`vip.ui.listMorePromoBar`）
+
+- **定位**：`com.kugou.common.dialog8.ListMoreDialog` 内标题下方的 `f0`（`id/h3_1`，显示「老用户专享，3个月VIP仅18元 / 前往开通」等）。五版均存在唯一的无参实例方法 `() -> LinearLayout`（`20.6.4` `u3`、`20.8.8` `s3`、`20.9.2` `v3`、`20.9.4` `x3`、`22.0.0` `w3`）。
+- **实现**：`PlayerPromoFeature` 在 `ListMoreDialog#show()` 前后通过唯一 getter 取到 `f0` 并登记至 `ViewVisibilityGuard` 置 `GONE`，前置拦截避免弹出闪烁。
+- **实测**：`hook installed: vip.ui.listMorePromoBar -> com.kugou.common.dialog8.ListMoreDialog#show`、`hidden song more-menu VIP promo bar`（17:17:01.535）。
+
+### 3. 「正在下载」页 VIP 下载加速到期/续费条（`vip.ui.downloadingVipBar`）
+
+- **定位**：独立控件 `com.kugou.android.download.downloading.DownLoadingVipBar`（「您的豪华VIP下载加速还有1天到期 / ¥1 续费 >」及 `xm5.a#i` 全部 11 种文案），`20.6.4`–`22.0.0` 五版同名存在且 `c()` 一致。
+- **实现**：`PlayerPromoFeature` 拦 `DownLoadingVipBar#c()` 直接登记并置 `GONE`（跳过曝光上报与文案渲染），不影响下载任务本身。
+- **实测**：`hook installed: vip.ui.downloadingVipBar -> com.kugou.android.download.downloading.DownLoadingVipBar#c`、`hidden downloading VIP speedup bar`（17:23:01.178）。
+
+### 4. 全局 VIP 到期/续费弹窗总分发入口（`vip.ui.vipOverduePopup`）
+
+- **定位**：`"showOverdueDialog navigationH5ShowStatus show"` 在 `20.6.4`–`22.0.0` 五版均全 DEX 唯一命中（`20.6.4` `useraccount.h0#Q`、`20.8.8` `g0#Q`、`20.9.2`–`22.0.0` `g0#T(Context, q0)`）。该入口统管原生到期弹层（含 `TOP1歌曲 / 豪华VIP剩1天 / 今日专享优惠 ¥1` 的 `n83.d` 及 `l83.*` / `m83.*` 全家族）、H5 到期弹层（`VipOverdueH5DialogUtils` / `D-9`）及听书/IoT 到期弹层。
+- **实现**：`ResolvedSymbols` / `DexKitScanner` 新增第 44 个符号 `vipOverdueDialogShowMethod`（`SCHEMA_VERSION = 13`）；`PopupAndPendantAdFeature` 拦该入口直接返回。`SymbolCacheStoreTest` 同步更新为 `44/44`。
+
+### 构建、单测与 Release 验收（`1b862d7c`，`app-release.apk`）
+
+- `.\gradlew.bat --offline :app:testDebugUnitTest :app:assembleRelease --no-daemon` → `BUILD SUCCESSFUL in 58s`（无失败用例）。
+- 首次冷启动自动扫描重启：
+  - `symbols: source=pending resolved=0/44`
+  - `symbol scan finished: source=dexkit resolved=44/44 scanMs=3988; restarting host once`
+  - `symbols: source=cache resolved=44/44 scanMs=3988`
+  - `hook installed: vip.ui.vipOverduePopup -> com.kugou.android.useraccount.g0#T`
+  - `host baseline updated (baseline=22009 32 features): features=32/32 enabled (disabled=4)`
+  - `install summary: hooks installed=93 skipped=0`
+- `logcat -b crash -d` 为空。
+- **验证边界**：`vip.ui.vipOverduePopup` 受宿主弹窗频控/时机影响，未做真机弹出瞬间视觉复现；已确认符号解析、hook 挂载、冷启动重启与静态唯一总入口无误。

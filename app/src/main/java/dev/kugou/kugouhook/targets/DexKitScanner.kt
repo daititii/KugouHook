@@ -134,6 +134,10 @@ internal object DexKitScanner {
             val tabCustomTabsFilter = query("tabCustomTabsFilter", log) {
                 scanTabCustomTabsFilter(bridge)
             }
+            val vipOverdueDialogShow = query("vipOverdueDialogShow", log) {
+                scanUniqueStringMethod(bridge, VIP_OVERDUE_DIALOG_ANCHOR)
+                    ?.takeIf { it.paramTypes.size == 2 }
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -182,7 +186,8 @@ internal object DexKitScanner {
                 singerDetailViewClass = singerDetailViewClass,
                 fxNotificationShowMethod = fxNotificationShow,
                 perfModeGuideRenderMethod = perfModeGuideRender,
-                tabCustomTabsFilterMethod = tabCustomTabsFilter
+                tabCustomTabsFilterMethod = tabCustomTabsFilter,
+                vipOverdueDialogShowMethod = vipOverdueDialogShow
             )
         }
 
@@ -727,6 +732,7 @@ internal object DexKitScanner {
 
     /** 20.9.2 起新增的 v20 顶部栏目配置包（`TingTabManager`、`s0` 等）。 */
     private const val TAB_CONFIG_MANAGER_PACKAGE = "com.kugou.android.app.tabting.x.manager"
+    private const val VIP_OVERDUE_DIALOG_ANCHOR = "showOverdueDialog navigationH5ShowStatus show"
 
     private fun MethodData.toRef(): MethodRef =
         MethodRef(declaredClassName, methodName, paramTypeNames)

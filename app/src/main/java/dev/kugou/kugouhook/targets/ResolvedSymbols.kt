@@ -154,7 +154,9 @@ data class ResolvedSymbols(
     /** 首页「听歌性能模式」引导条渲染入口（`PerformanceModeHomeController#y(d0$b, boolean)`，按 `"关闭提示"` 定位）。 */
     val perfModeGuideRenderMethod: MethodRef? = null,
     /** 首页顶部栏目响应筛选函数（`...tabting.x.manager.s0#b(List, boolean)`，`TingTabManager.R1` 据此决定是否采用服务端 is_custom 列表）。 */
-    val tabCustomTabsFilterMethod: MethodRef? = null
+    val tabCustomTabsFilterMethod: MethodRef? = null,
+    /** VIP 到期/续费全量弹窗总分发入口（`com.kugou.android.useraccount.g0#T(Context, q0)` / `h0#Q`）。 */
+    val vipOverdueDialogShowMethod: MethodRef? = null
 ) {
     /** 单一符号清单：汇总与完整度统计均由这份清单派生。 */
     private fun catalogValues(): List<Any?> = listOf(
@@ -200,7 +202,8 @@ data class ResolvedSymbols(
         singerDetailViewClass?.takeIf { it.isNotEmpty() },
         fxNotificationShowMethod,
         perfModeGuideRenderMethod,
-        tabCustomTabsFilterMethod
+        tabCustomTabsFilterMethod,
+        vipOverdueDialogShowMethod
     )
 
     fun resolvedCount(): Int = catalogValues().count { it != null }
@@ -251,7 +254,8 @@ data class ResolvedSymbols(
             listenPromptBindMethod,
             fxNotificationShowMethod,
             perfModeGuideRenderMethod,
-            tabCustomTabsFilterMethod
+            tabCustomTabsFilterMethod,
+            vipOverdueDialogShowMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
 
@@ -320,10 +324,11 @@ data class ResolvedSymbols(
         if (fxNotificationShowMethod != null) put("fxNotificationShowMethod", fxNotificationShowMethod.toJson())
         if (perfModeGuideRenderMethod != null) put("perfModeGuideRenderMethod", perfModeGuideRenderMethod.toJson())
         if (tabCustomTabsFilterMethod != null) put("tabCustomTabsFilterMethod", tabCustomTabsFilterMethod.toJson())
+        if (vipOverdueDialogShowMethod != null) put("vipOverdueDialogShowMethod", vipOverdueDialogShowMethod.toJson())
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 12
+        const val SCHEMA_VERSION = 13
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -398,6 +403,7 @@ data class ResolvedSymbols(
                     fxNotificationShowMethod = MethodRef.fromJson(obj.optJSONObject("fxNotificationShowMethod")),
                     perfModeGuideRenderMethod = MethodRef.fromJson(obj.optJSONObject("perfModeGuideRenderMethod")),
                     tabCustomTabsFilterMethod = MethodRef.fromJson(obj.optJSONObject("tabCustomTabsFilterMethod")),
+                    vipOverdueDialogShowMethod = MethodRef.fromJson(obj.optJSONObject("vipOverdueDialogShowMethod")),
                 )
             }.getOrNull()
         }

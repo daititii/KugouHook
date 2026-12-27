@@ -539,7 +539,7 @@ hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `Arr
 符号定位：第 43 个 DexKit 符号 `tabCustomTabsFilterMethod` 按「`...tabting.x.manager` 包内唯一
 `(List, boolean) → List` 的静态方法」匹配（全 APK 同签名 26 个，包内 1 个；20.9.2 / 20.9.4 / 22.0.0
 都是 `s0#b`，全 DEX 只有 `TingTabManager.R1` 调用它）。20.6.4 / 20.8.8 的 TingTab 结构不同、没有这个方法，
-解析不到就不装，其余 42 项照常。`SCHEMA_VERSION = 12`，符号清单 43 项（`c2` 闸门不进 DexKit 清单）。
+解析不到就不装，其余项照常。`SCHEMA_VERSION = 13`，符号清单 44 项（`c2` 闸门不进 DexKit 清单；新增第 44 项 `vipOverdueDialogShowMethod`）。
 22.0.0 实测 `hooks installed=86 skipped=0`。已知代价：自定义用户的这条响应不再刷新本地全量列表 `f`。
 
 ## 观测探针
@@ -650,6 +650,10 @@ hook 只在第二参 `customized=true` 且原函数结果非空时返回空 `Arr
 | 听书播放页左上角「限时会员优惠」胶囊 | `PlayerLBookVipOverdueTopGuideButtonView#setVisibility(int)` 强制改写为 `GONE` | ✅ `PlayerPromoFeature` |
 | 听书播放页中部「体验全新听书音效」引导条 | `PlayerTopViewDelegate` 唯一 `(boolean, String, boolean) -> void`（`#H`）按文案跳过，保留正常音效标签 | ✅ `PlayerPromoFeature` |
 | 听书播放页右侧「仅需￥1」黄皮 VIP 按钮 | 全 APK 唯一使用的 `GlowImageView#onAttachedToWindow()` 向上 3 层定位外层 `LinearLayout` 并交由 `ViewVisibilityGuard` 固定为 `GONE` | ✅ `PlayerPromoFeature` |
+| 本地歌曲 / 下载管理 / 已下载 / 失效歌曲 5 页 VIP 到期与续费提醒条 | 未混淆类 `EncryptSongBarDelegate#C()`（`20.6.4`–`22.0.0` 同名）返回 `false`，走宿主 `J(false)` 隐藏分支 | ✅ `PlayerPromoFeature` |
+| 歌曲「…」更多操作弹窗 VIP 促销条（如「老用户专享，3个月VIP仅18元 / 前往开通」） | `ListMoreDialog` 唯一 `() -> LinearLayout`（`f0`）在 `show()` 前后登记至 `ViewVisibilityGuard` 置 `GONE` | ✅ `PlayerPromoFeature` |
+| 「正在下载」页 VIP 下载加速提醒/到期条（11 种文案） | 未混淆类 `DownLoadingVipBar#c()`（`20.6.4`–`22.0.0` 同名）直接置 `GONE` 并交由 `ViewVisibilityGuard` 守护 | ✅ `PlayerPromoFeature` |
+| 全局 VIP 到期/即将到期/续费弹窗（含「TOP1歌曲 / 豪华VIP剩1天 / 今日专享优惠」`n83.d`、H5 `D-9` 等） | 锚点 `"showOverdueDialog navigationH5ShowStatus show"` 定位 `useraccount.g0#T(Context, q0)`（`h0#Q`）跳过展示 | ✅ `PopupAndPendantAdFeature` |
 
 「首页听书卡开通入口」的文案由服务端下发（`{vip_price}` 还会被拆成三段写进 `ext1`/`ext1+1`/`ext1+2`），
 整包搜文案一无所获，只能从控件 id 反查祖先链再上溯唯一调用点；`ProgramBean#canShowLBookVipEntrance`

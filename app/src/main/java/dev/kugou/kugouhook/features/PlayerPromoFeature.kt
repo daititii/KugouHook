@@ -41,6 +41,9 @@ class PlayerPromoFeature(
     private val seenLBookTopVip = AtomicBoolean()
     private val seenLBookSoundEffectGuide = AtomicBoolean()
     private val seenLBookRightVip = AtomicBoolean()
+    private val seenEncryptSongBar = AtomicBoolean()
+    private val seenListMorePromoBar = AtomicBoolean()
+    private val seenDownloadingVipBar = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
         guard.ensureInstalled(ctx)
@@ -58,6 +61,9 @@ class PlayerPromoFeature(
         installLBookTopVipGuide(ctx)
         installLBookSoundEffectGuide(ctx)
         installLBookRightVipEntry(ctx)
+        installEncryptSongBar(ctx)
+        installListMorePromoBar(ctx)
+        installDownloadingVipBar(ctx)
     }
 
     /**
@@ -397,6 +403,104 @@ class PlayerPromoFeature(
         }
     }
 
+    /**
+     * 本地歌曲/下载管理/已下载/失效歌曲等 5 个页面的加密歌曲 VIP 到期与续费提醒条
+     * （「会员1天后过期，续费畅享N首VIP歌曲 / 立即续费」及同族 6 种文案分支）。
+     *
+     * 直接让 `EncryptSongBarDelegate#C()`（20.6.4–22.0.0 均为同名私有无参 `boolean` 闸门）返回 `false`，
+     * 走宿主自身的隐藏分支 `J(false)` / `callback.c(false)`，不伪造任何会员状态或剩余天数。
+     */
+    private fun installEncryptSongBar(ctx: FeatureContext) {
+        val hookId = "vip.ui.encryptSongBar"
+        val delegateCls = ctx.resolver.findClass(ENCRYPT_SONG_BAR_DELEGATE_CLASS) ?: run {
+            ctx.hooks.reportLoss(hookId, "$ENCRYPT_SONG_BAR_DELEGATE_CLASS not found")
+            return
+        }
+        val gate = delegateCls.declaredMethods.firstOrNull { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                Modifier.isPrivate(m.modifiers) &&
+                m.returnType == java.lang.Boolean.TYPE &&
+                m.parameterCount == 0 &&
+                m.name == "C"
+        }?.apply { isAccessible = true }
+        if (gate == null) {
+            ctx.hooks.reportLoss(hookId, "EncryptSongBarDelegate#C()Z not found")
+            return
+        }
+        ctx.hooks.install(hookId, gate) { _ ->
+            if (seenEncryptSongBar.compareAndSet(false, true)) {
+                ctx.log.info("suppressed encrypt-song VIP bar (EncryptSongBarDelegate#${gate.name} -> false)")
+            }
+            false
+        }
+    }
+
+    /**
+     * 歌曲「…」更多操作弹窗（`ListMoreDialog`）标题下方的会员促销条（`f0` / `h3_1`）：
+     * 覆盖「老用户专享，3个月VIP仅18元 / 前往开通」、「升级至超级VIP可免费听此单曲」等。
+     *
+     * 按唯一无参实例方法 `() -> LinearLayout` 定位 `f0` getter（`20.6.4`–`22.0.0` 均唯一），
+     * 在 `show()` 前后登记至 [ViewVisibilityGuard] 并置 `GONE`，前置拦截避免弹出闪烁。
+     */
+    private fun installListMorePromoBar(ctx: FeatureContext) {
+        val hookId = "vip.ui.listMorePromoBar"
+        val dialogCls = ctx.resolver.findClass(LIST_MORE_DIALOG_CLASS) ?: run {
+            ctx.hooks.reportLoss(hookId, "$LIST_MORE_DIALOG_CLASS not found")
+            return
+        }
+        val getPromoBar = ctx.resolver.findUniqueMethod(dialogCls) { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.parameterCount == 0 &&
+                m.returnType == android.widget.LinearLayout::class.java
+        }
+        val showMethod = ctx.resolver.findExactVoid(dialogCls, "show")
+        if (getPromoBar == null || showMethod == null) {
+            ctx.hooks.reportLoss(hookId, "ListMoreDialog promoBar getter or show() not found")
+            return
+        }
+
+        fun hideBar(dialog: Any?) {
+            val bar = runCatching { getPromoBar.invoke(dialog) as? View }.getOrNull() ?: return
+            guard.registerBadgeId(bar.id)
+            guard.hideBadge(bar, seenListMorePromoBar, "song more-menu VIP promo bar", ctx.log)
+        }
+
+        ctx.hooks.install(hookId, showMethod, requireVoid = true) { chain ->
+            hideBar(chain.thisObject)
+            val result = chain.proceed()
+            hideBar(chain.thisObject)
+            result
+        }
+    }
+
+    /**
+     * 「正在下载」页顶部的 VIP 下载加速提醒/到期续费条（`DownLoadingVipBar`）：
+     * 覆盖「您的豪华VIP下载加速还有N天到期 / ¥1 续费」、「开通豪华VIP下载加速最高提升6倍」等全部 11 种文案。
+     *
+     * 拦截 `c()`（`20.6.4`–`22.0.0` 同名公有无参方法）直接置 `GONE` 并登记至 [ViewVisibilityGuard]，
+     * 跳过曝光上报与文案渲染，不影响下载任务本身。
+     */
+    private fun installDownloadingVipBar(ctx: FeatureContext) {
+        val hookId = "vip.ui.downloadingVipBar"
+        val barCls = ctx.resolver.findClass(DOWNLOADING_VIP_BAR_CLASS) ?: run {
+            ctx.hooks.reportLoss(hookId, "$DOWNLOADING_VIP_BAR_CLASS not found")
+            return
+        }
+        val bindMethod = ctx.resolver.findExactVoid(barCls, "c")
+        if (bindMethod == null) {
+            ctx.hooks.reportLoss(hookId, "DownLoadingVipBar#c() not found")
+            return
+        }
+        ctx.hooks.install(hookId, bindMethod, requireVoid = true) { chain ->
+            val view = chain.thisObject as? View
+            if (view != null) {
+                guard.registerBadgeId(view.id)
+                guard.hideBadge(view, seenDownloadingVipBar, "downloading VIP speedup bar", ctx.log)
+            }
+            null
+        }
+    }
+
     private fun installFeeBanner(ctx: FeatureContext) {
         val hookId = "vip.ui.feeBanner"
         val delegate = ctx.resolver.findClass(KugouTargets.PlayerPromo.FEE_STRENGTHEN_DELEGATE)
@@ -596,6 +700,12 @@ class PlayerPromoFeature(
             "com.kugou.android.app.player.domain.func.view.PlayerTopViewDelegate"
         const val LBOOK_GLOW_IMAGE_VIEW_CLASS =
             "com.kugou.android.audiobook.novel.widget.GlowImageView"
+        const val ENCRYPT_SONG_BAR_DELEGATE_CLASS =
+            "com.kugou.android.common.delegate.EncryptSongBarDelegate"
+        const val LIST_MORE_DIALOG_CLASS =
+            "com.kugou.common.dialog8.ListMoreDialog"
+        const val DOWNLOADING_VIP_BAR_CLASS =
+            "com.kugou.android.download.downloading.DownLoadingVipBar"
 
         /** 防重入：置 GONE 会再次进入被 hook 的 `setVisibility`。 */
         val PENDANT_GUARD = ThreadLocal<Unit>()
