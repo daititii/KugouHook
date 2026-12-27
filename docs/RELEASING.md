@@ -11,15 +11,15 @@ v0.1.3 就是这样卡住的：上游 Release 正常，站点上仍停在 v0.1.2
 # 1. 改版本号（单一版本源，app/build.gradle.kts 与 CI 会自动读取校验）
 #    app/src/main/resources/META-INF/xposed/module.prop   version / versionCode
 
-# 2. 提交推送（只构建，不建 Release）
-git push origin main
+# 2. 一键推送 + 触发正式版 Release + 静默等待 + 同步模块仓库（推荐，精简输出）
+pwsh scripts/release.ps1 -DryRun      # 仅做前置校验（分支/工作区/CHANGELOG/重名）
+pwsh scripts/release.ps1              # 实际发布并同步到 LSPosed 模块仓库
 
-# 3. 手动触发 Actions 发版（勾 stable 发正式版）
-gh workflow run release.yml -f stable=true
-
-# 4. 等 Release 出来，再同步到模块仓库
-pwsh scripts/publish-lsposed.ps1 -DryRun
-pwsh scripts/publish-lsposed.ps1
+# 如需分步手动执行：
+#   git push origin main
+#   gh workflow run release.yml -f stable=true
+#   pwsh scripts/publish-lsposed.ps1 -DryRun -Brief
+#   pwsh scripts/publish-lsposed.ps1
 ```
 
 第 4 步别忘。忘了的后果不是报错，是站点上永远显示旧版本。

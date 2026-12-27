@@ -21,7 +21,8 @@
 param(
     [switch]$DryRun,
     [switch]$Prerelease,
-    [switch]$MetadataOnly
+    [switch]$MetadataOnly,
+    [switch]$Brief
 )
 
 $ErrorActionPreference = 'Stop'
@@ -148,8 +149,12 @@ function Sync-RepoFile {
     }
 
     if ($DryRun) {
-        Write-Host "`n--- DryRun: 将更新 $Path ---" -ForegroundColor Yellow
-        Write-Host $normalizedTarget
+        if ($Brief) {
+            Write-Host "DryRun: 将更新 $Path ($($normalizedTarget.Length) chars)" -ForegroundColor Yellow
+        } else {
+            Write-Host "`n--- DryRun: 将更新 $Path ---" -ForegroundColor Yellow
+            Write-Host $normalizedTarget
+        }
         return
     }
 
@@ -198,8 +203,12 @@ try {
         [IO.File]::WriteAllText($notesPath, $notes, [Text.UTF8Encoding]::new($false))
 
         if ($DryRun) {
-            Write-Host "`n--- DryRun，以下为发布说明 ---" -ForegroundColor Yellow
-            Write-Host $notes
+            if ($Brief) {
+                Write-Host "DryRun: 将创建镜像 Release $mirrorTag (notes $($notes.Length) chars)" -ForegroundColor Yellow
+            } else {
+                Write-Host "`n--- DryRun，以下为发布说明 ---" -ForegroundColor Yellow
+                Write-Host $notes
+            }
         } else {
             # 同 tag 已存在：先删，连 git tag 一起删，否则重建撞名
             & $gh release view $mirrorTag --repo $MirrorRepo 2>$null | Out-Null
