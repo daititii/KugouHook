@@ -141,6 +141,12 @@ internal object DexKitScanner {
                 scanUniqueStringMethod(bridge, VIP_OVERDUE_DIALOG_ANCHOR)
                     ?.takeIf { it.paramTypes.size == 2 }
             }
+            val videoVipSubmit = query("videoVipSubmit", log) {
+                scanVideoVipSubmit(bridge)
+            }
+            val videoVipExchangeClass = query("videoVipExchangeClass", log) {
+                scanVideoVipExchangeClass(bridge)
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -191,7 +197,9 @@ internal object DexKitScanner {
                 perfModeGuideRenderMethod = perfModeGuideRender,
                 tabCustomTabsFilterMethod = tabCustomTabsFilter,
                 tabCustomizedQueryMethod = tabCustomizedQuery,
-                vipOverdueDialogShowMethod = vipOverdueDialogShow
+                vipOverdueDialogShowMethod = vipOverdueDialogShow,
+                videoVipSubmitMethod = videoVipSubmit,
+                videoVipExchangeClass = videoVipExchangeClass
             )
         }
 
@@ -735,6 +743,44 @@ internal object DexKitScanner {
                 m.invokes.any { it.descriptor in keyHelpers }
         }.singleOrNull()?.toRef()
     }
+
+    /**
+     * 福利页「看视频必领1天会员」(taskid=2238) 的发奖提交方法。
+     *
+     * 锚点 `"support_more_count"` 在 22009 / 22029 上都只被一个方法引用
+     * （22009 `v72.a#g(long, JSONObject)`，22029 `l32.a#g(long, JSONObject)`）；
+     * 同类的 `#f` 还含 `support_sub_ad_count`，不含本串，所以不会撞车。
+     * 结构上再要求「静态 + 两参 + 返回 MusicalNoteTaskRewardResult」兜底。
+     */
+    private fun scanVideoVipSubmit(bridge: DexKitBridge): MethodRef? =
+        bridge.findMethod(
+            FindMethod.create().matcher(
+                MethodMatcher.create().usingStrings(KugouTargets.VideoVipCard.SUBMIT_ANCHOR)
+            )
+        ).filter { m ->
+            Modifier.isStatic(m.modifiers) &&
+                m.paramCount == 2 &&
+                m.paramTypeNames[0] == "long" &&
+                m.paramTypeNames[1] == "org.json.JSONObject" &&
+                m.returnTypeName == "com.kugou.android.musicalnote.entity.MusicalNoteTaskRewardResult"
+        }.singleOrNull()?.toRef()
+
+    /**
+     * 福利页 1 天会员兑换协议类（22009 `x20.a`，22029 `z00.a`）。
+     *
+     * 锚点是完整 URL 字面量 `gateway.kugou.com/mstc/musicsymbol/v1/gift/excharge`，
+     * 它只出现在兑换协议的 `c()`（返回 `String[]`、无参）里；取声明类即得协议类。
+     * 不用配置键串做锚点，是因为配置键在 `&lt;clinit&gt;` 里，DexKit 对静态构造方法的
+     * usingStrings 命中不稳定。
+     */
+    private fun scanVideoVipExchangeClass(bridge: DexKitBridge): String? =
+        bridge.findMethod(
+            FindMethod.create().matcher(
+                MethodMatcher.create()
+                    .usingStrings(KugouTargets.VideoVipCard.EXCHANGE_URL_ANCHOR)
+                    .paramCount(0)
+            )
+        ).map { it.declaredClassName }.distinct().singleOrNull()
 
     /** 以下锚点均在 20.6.4 / 20.8.8 两个 APK 上实测唯一（20.8.8 新增特性除外）。 */
     private const val HEADER_LAYOUT_CLASS = "com.kugou.android.app.newtingtab.widget.TingRecCardHeaderLayout"

@@ -126,6 +126,22 @@ class Flags(hostDataDir: String?) {
         /** 调试用：探针把整张任务表逐条打出来（默认只打大额任务与汇总行）。 */
         const val REWARD_PROBE_FULL = "reward.probeFull"
 
+        /**
+         * 福利页「看视频必领1天会员」自动任务（Hippy 卡片，taskid=2238）。
+         *
+         * 开启后由 VideoVipCardFeature 在后台完成：定时直调宿主发奖接口累计到
+         * 5/5，再调宿主内置的 gift/excharge 协议把 1 天会员兑换到账。
+         * 全程不依赖福利页打开，也不合成点击。默认关闭。
+         */
+        const val REWARD_VIDEO_VIP = "reward.videoVip"
+
+        /**
+         * 调试用：跳过进度提交，直接用指定的 `giftId:coins` 调一次兑换协议，
+         * 用来单独验证「不打开页面直接兑换」这条路能不能走通（不消耗当日提交次数）。
+         * 例如 `reward.videoVip.exchange=3518:5000`。不设时行为不变。
+         */
+        const val REWARD_VIDEO_VIP_EXCHANGE = "reward.videoVip.exchange"
+
         /** 调试用：把 DEBUG 级别也写进日志文件（默认只进 logcat，避免文件无上限增长）。 */
         const val LOG_DEBUG = "log.debug"
 
@@ -143,6 +159,7 @@ class Flags(hostDataDir: String?) {
             REWARD_PROBE to false,
             REWARD_AUTO_CLAIM to false,
             REWARD_FORCE_CLAIM to false,
+            REWARD_VIDEO_VIP to false,
             AD_PROBE_SLOTS to false,
             DEXKIT_SCAN to true,
             DEXKIT_RESCAN to false

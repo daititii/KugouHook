@@ -210,6 +210,29 @@ object KugouTargets {
             "https://gateway.kugou.com/ads.gateway/v5/task_video/reward"
     }
 
+    /**
+     * 福利页「看视频必领1天会员」任务（Hippy 卡片 taskid=2238）的宿主内部协议。
+     *
+     * 与上面的 [AutoClaim]（免费听时长）是两套完全独立的链路：
+     * - 提交：`v72.a#g(long, JSONObject)`（22029 为 `l32.a#g`），POST `musicsymbol/v1/task/submit`；
+     * - 兑换：`x20.a`（22029 为 `z00.a`），POST `gift/excharge`，请求体 `gift_id` + `coins`。
+     *
+     * 类名逐版本漂移，全部由 DexKit 用方法体内的唯一字符串锚点定位，代码里不写死任何混淆名。
+     */
+    object VideoVipCard {
+        const val TASK_ID = 2238
+
+        /** 提交方法体内 `support_more_count` 的字符串锚点（全 DEX 唯一，22009/22029 都是）。 */
+        const val SUBMIT_ANCHOR = "support_more_count"
+
+        /** 兑换协议里的完整 URL（22009/22029 都只被兑换协议类的 `c()` 引用）。 */
+        const val EXCHANGE_URL_ANCHOR =
+            "https://gateway.kugou.com/mstc/musicsymbol/v1/gift/excharge"
+
+        /** 登录辅助类（承载 uid 的对象）跨版本稳定。 */
+        const val LOGIN_HELPER = "com.kugou.common.userinfo.helper.LoginHelper"
+    }
+
     object Probes {
         const val REWARD_ORCHESTRATOR =
             "com.kugou.framework.musicfees.utils.StrenDialogPlayAdVideoManager"

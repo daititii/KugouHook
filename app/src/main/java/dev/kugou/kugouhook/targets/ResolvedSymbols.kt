@@ -158,7 +158,19 @@ data class ResolvedSymbols(
     /** 首页顶部栏目「用户是否已自定义」判定方法（`TingTabManager#p2()` / `#w2()`，按 `KEY_IS_CUSTOMER` 调用关系定位）。 */
     val tabCustomizedQueryMethod: MethodRef? = null,
     /** VIP 到期/续费全量弹窗总分发入口（`com.kugou.android.useraccount.g0#T(Context, q0)` / `h0#Q`）。 */
-    val vipOverdueDialogShowMethod: MethodRef? = null
+    val vipOverdueDialogShowMethod: MethodRef? = null,
+    /**
+     * 福利页「看视频必领1天会员」(taskid=2238) 的发奖提交方法。
+     * 22009 为 `v72.a#g(long, JSONObject)`，22029 为 `l32.a#g(long, JSONObject)`，
+     * 按方法体内 `support_more_count` 字符串锚点定位。
+     */
+    val videoVipSubmitMethod: MethodRef? = null,
+    /**
+     * 同上的兑换协议类（22009 `x20.a` / 22029 `z00.a`）。
+     * 按兑换 URL 字面量定位；内部反射构造请求、
+     * 取 uid 并订阅 rx 回调，不直接发起任意外部 HTTP 请求。
+     */
+    val videoVipExchangeClass: String? = null
 ) {
     /** 单一符号清单：汇总与完整度统计均由这份清单派生。 */
     private fun catalogValues(): List<Any?> = listOf(
@@ -206,7 +218,9 @@ data class ResolvedSymbols(
         perfModeGuideRenderMethod,
         tabCustomTabsFilterMethod,
         tabCustomizedQueryMethod,
-        vipOverdueDialogShowMethod
+        vipOverdueDialogShowMethod,
+        videoVipSubmitMethod,
+        videoVipExchangeClass?.takeIf { it.isNotEmpty() }
     )
 
     fun resolvedCount(): Int = catalogValues().count { it != null }
@@ -259,7 +273,8 @@ data class ResolvedSymbols(
             perfModeGuideRenderMethod,
             tabCustomTabsFilterMethod,
             tabCustomizedQueryMethod,
-            vipOverdueDialogShowMethod
+            vipOverdueDialogShowMethod,
+            videoVipSubmitMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
 
@@ -270,7 +285,8 @@ data class ResolvedSymbols(
             playbarTrialField,
             listenPromptRootField
         ).all { it.resolve(resolver) != null }
-        return fieldsOk
+        if (!fieldsOk) return false
+        return listOfNotNull(videoVipExchangeClass).all { resolver.findClass(it) != null }
     }
 
     fun summary(): String = buildString {
@@ -330,10 +346,12 @@ data class ResolvedSymbols(
         if (tabCustomTabsFilterMethod != null) put("tabCustomTabsFilterMethod", tabCustomTabsFilterMethod.toJson())
         if (tabCustomizedQueryMethod != null) put("tabCustomizedQueryMethod", tabCustomizedQueryMethod.toJson())
         if (vipOverdueDialogShowMethod != null) put("vipOverdueDialogShowMethod", vipOverdueDialogShowMethod.toJson())
+        if (videoVipSubmitMethod != null) put("videoVipSubmitMethod", videoVipSubmitMethod.toJson())
+        if (videoVipExchangeClass != null) put("videoVipExchangeClass", videoVipExchangeClass)
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 15
+        const val SCHEMA_VERSION = 16
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -410,6 +428,8 @@ data class ResolvedSymbols(
                     tabCustomTabsFilterMethod = MethodRef.fromJson(obj.optJSONObject("tabCustomTabsFilterMethod")),
                     tabCustomizedQueryMethod = MethodRef.fromJson(obj.optJSONObject("tabCustomizedQueryMethod")),
                     vipOverdueDialogShowMethod = MethodRef.fromJson(obj.optJSONObject("vipOverdueDialogShowMethod")),
+                    videoVipSubmitMethod = MethodRef.fromJson(obj.optJSONObject("videoVipSubmitMethod")),
+                    videoVipExchangeClass = obj.optString("videoVipExchangeClass", "").takeIf { it.isNotEmpty() },
                 )
             }.getOrNull()
         }

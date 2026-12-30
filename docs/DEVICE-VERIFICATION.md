@@ -1973,3 +1973,22 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
   - `install summary: hooks installed=95 skipped=0`
   - `suppressed bluetooth/3D startup promo dialog (Mgr#c0 -> return, source=[com.kugou.android.user_login_success])`（22:02:26.555）
   - `logcat -b crash -d` 为空。
+
+## 福利页「看视频必领1天会员」(taskid=2238) 自动化：LSPosed 落地与 22.0.2 真机验证（2026-12-30）
+
+- **背景**：此前的自动化（12-22/23/27/30 实测）都是脚本直调 `v72.a#g` 提交 5 次 + 打开福利 Hippy 页后进程内合成触摸点「我要领会员」兑换。本次改为完全无 UI：提交与兑换都在宿主进程内直接调用原生协议，不依赖福利页打开、不合成触摸。
+- **22.0.2（versionCode 22029）实测到的漂移**：`v72.a#g` → `l32.a#g(long, JSONObject)`（提交），`x20.a` → `z00.a`（兑换）；`rx.Observable` 的子类桥方法在 22009 被混淆成 `l1`，22029 恢复为原名。DexKit 用 `support_more_count` / `gift/excharge` URL 两个锚点定位，不写死混淆名。
+- **真机 grep（沙箱设备 1b862d7c，宿主 22.0.2 / 22029，Debug 包，flags 仅 `reward.videoVip=1`）**：
+  - `symbols: source=cache resolved=47/47 scanMs=4083`
+  - `video vip card: task=2238 submit=l32.a#g exchange=z00.a`
+  - `install summary: hooks installed=107 skipped=0`
+  - 首个 tick：`video vip card: run for uid=2229525296 today=2026-12-30 (knownDone=-1)` → `submit limit reached (errcode=50003 抱歉，您已到达领取上限), treating today's task as unavailable`（当天卡片已被用户手动领过，属预期）
+  - `logcat -b crash -d` 为空。
+- **无 UI 兑换单独验证**：`reward.videoVip.exchange=3518:5000` 诊断开关触发内置兑换协议 →
+  `video vip card: forced exchange outcome=ok=false limit=true success=false code=61016 msg= inner=-1`。
+  直接反射调用 `z00.a` 时，Frida 探针看到服务端回包 `{"status":0,"error":"兑换个数限制","errcode":61016}`；对照 22.0.2 宿主自己的 Frida 调用同样返回 61016，属当日该礼品已兑换/限额，而非协议不被接受。说明反射链（构造 `a` → `s(req)` → 订阅 rx → 解析 IServerResponse）在 22.0.2 上走通。
+- **未验证边界**：`done_count` 1→5 的提交循环在 22.0.2 上因当日额度已满（50003）未再真正推进；本轮只验了「协议解析 + 50003 路径 + 兑换协议调用」，完整 5 次提交到到账要到明天重置后再观察一次（届时看 `video vip card: submit#N done=...` 与 `exchange outcome=ok=true`）。
+## 附：福利页 2238 无 UI 自动化在 22.0.0（22009）上的同源反编译（2026-12-30）
+
+- 22.0.0 的提交为 `v72.a#g(long, JSONObject)`，兑换为 `x20.a`；协议类同名 `a` 嵌套类（int=gift_id / long=coins / String from）。
+- 22.0.0 上真机 Frida 直调 `x20.a.s(c)` + `subscribe(Action1, Action1)`（22009 里该方法名为 `l1`）同样走到网络层；22.0.2 上该调用返回 61016，与宿主路径一致。

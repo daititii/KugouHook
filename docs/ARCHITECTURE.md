@@ -500,6 +500,31 @@ k0#o1(KGMusicWrapper)
 
 正确的做法仍是补时长：每一秒都是服务端真发的额度，服务端侧的账是平的。
 
+### VideoVipCardFeature（福利页「看视频必领1天会员」, taskid=2238）
+
+与免费听时长无关，是宿主的「音乐符号」任务体系，由福利 Tab 的 Hippy 卡片（bundle 281）驱动：
+卡片状态来自 `musicsymbol/v1/system/profile` 的 `states`，但 22.0.2 起该列表里不再包含 2238，
+仅任务表 `task[]` 里保留定义（`name` 字段 + 跳 miniapp 的 `audio_popup_link?taskid=2238`），
+所以**不能靠列表判断 2238 今天是否已完成**（实测 12-30 用户已领过，profile 里仍无 2238 状态）。
+
+| 步骤 | 宿主调用 | 说明 |
+|---|---|---|
+| 提交进度 | `v72.a#g(long uid, JSONObject)` → 22.0.2 `l32.a#g` | 与 Hippy `CmdModule.callCmd(1079)` 最终调的是同一方法；宿主自己补 `user_label` 与按秒的 `ticket`，POST `musicsymbol/v1/task/submit` |
+| 兑换到账 | `x20.a` → 22.0.2 `z00.a`，经 `s(req)` 得 rx.Observable | 反射构造 `a$c`（int=gift_id、long=coins、String from="client"），POST `gift/excharge`；请求体只有 `gift_id` + `coins` |
+
+- **符号**：提交方法按字符串 `support_more_count` 定位（全 DEX 唯一，22009/22029 都是）；
+  兑换协议类按 URL `gateway.kugou.com/mstc/musicsymbol/v1/gift/excharge` 定位（只被协议类的 `c()` 引用）。
+  两者在 `ResolvedSymbols`（`videoVipSubmitMethod` / `videoVipExchangeClass`，SCHEMA_VERSION=16）。
+- **流程**（`VideoVipCardFeature`，flag `reward.videoVip` 默认关）：守护线程 `KugouVideoVipWatch`
+  每 10 分钟 tick 一次（首个 tick 20s 后）。每 tick：取 uid（`LoginHelper.h().o()` 的 long 字段）→
+  直调提交流程直到 `data.state.done_count` 到 5/5（每次间隔 1.2s 以跨过整秒换 ticket；实测同一秒
+  重复提交 ticket 相同会被静默忽略、status=1 但无 data）→ 从 `data.awards.detail.extra_gift`
+  取 `gift_id`/`coins` → 反射调兑换协议 → 订阅 rx，等到 `isSuccess()==true` 且内层 int 字段==1。
+- **失败语义**：提交返回 50003「已到达领取上限」= 当日 5 次额度已满/不可再做 → 标记今日完成不再重试；
+  兑换返回 61016「兑换个数限制」→ 同样标记今日完成。两者都只在本地去重（进程内日期串）。
+- **依赖**：rx 类（`rx.Observable` / `rx.functions.Action1`）与宿主协议类均为运行期反射，编译期不引依赖。
+- **诊断开关** `reward.videoVip.exchange=3518:5000`：跳过提交、直接调一次兑换协议，用于单独验证兑换通路（不消耗当日提交次数；验完记得删掉该行）。
+
 ### 首页顶部栏目：用户已自定义时不被服务端推送覆盖
 
 `HomeTabCustomGuardFeature`（`id=home-tab-custom-guard`）用两道闸拦住服务端对首页顶部栏目的写入。

@@ -32,6 +32,7 @@ import dev.kugou.kugouhook.features.SplashAdFeature
 import dev.kugou.kugouhook.features.SplashGateFeature
 import dev.kugou.kugouhook.features.UpdatePromptFeature
 import dev.kugou.kugouhook.features.VanityNumberGuideFeature
+import dev.kugou.kugouhook.features.VideoVipCardFeature
 import dev.kugou.kugouhook.features.ViewVisibilityGuard
 import dev.kugou.kugouhook.probes.BrowseProbeFeature
 import dev.kugou.kugouhook.probes.RewardProbeFeature
@@ -55,6 +56,7 @@ object FeatureRegistry {
             PlayerAdFeature(),
             UpdatePromptFeature(),
             AutoClaimFeature(),
+            VideoVipCardFeature(),
             HomePromoFeature(visibilityGuard),
             MinePromoFeature(visibilityGuard),
             PlayerPromoFeature(visibilityGuard),
