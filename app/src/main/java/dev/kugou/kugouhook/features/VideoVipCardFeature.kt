@@ -32,8 +32,8 @@ import java.util.concurrent.atomic.AtomicReference
  * 所有混淆类名/方法名都不写死：提交方法来自 DexKit 符号（`support_more_count`），
  * 兑换协议类来自 DexKit 符号（`gift/excharge` URL），内部成员按签名/字段类型反射。
  *
- * 默认关闭，由 `reward.videoVip=1` 开启。全部动作在独立守护线程里做；通过
- * `hooks.onTeardown` 绑定生命周期，卸载/重载时停掉。
+ * 默认关闭，与免费听时长共用 `reward.autoClaim=1` 总开关（见 [Flags.REWARD_AUTO_CLAIM]）。
+ * 全部动作在独立守护线程里做；通过 `hooks.onTeardown` 绑定生命周期，卸载/重载时停掉。
  */
 class VideoVipCardFeature : Feature {
 
@@ -71,7 +71,7 @@ class VideoVipCardFeature : Feature {
     @Volatile
     private var exchangeClass: Class<*>? = null
 
-    override fun isEnabled(ctx: FeatureContext): Boolean = ctx.flags.enabled(Flags.REWARD_VIDEO_VIP)
+    override fun isEnabled(ctx: FeatureContext): Boolean = ctx.flags.enabled(Flags.REWARD_AUTO_CLAIM)
 
     override fun install(ctx: FeatureContext) {
         val submit = ctx.symbols.videoVipSubmitMethod?.resolve(ctx.resolver)

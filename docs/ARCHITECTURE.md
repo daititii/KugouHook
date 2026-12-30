@@ -515,7 +515,7 @@ k0#o1(KGMusicWrapper)
 - **符号**：提交方法按字符串 `support_more_count` 定位（全 DEX 唯一，22009/22029 都是）；
   兑换协议类按 URL `gateway.kugou.com/mstc/musicsymbol/v1/gift/excharge` 定位（只被协议类的 `c()` 引用）。
   两者在 `ResolvedSymbols`（`videoVipSubmitMethod` / `videoVipExchangeClass`，SCHEMA_VERSION=16）。
-- **流程**（`VideoVipCardFeature`，flag `reward.videoVip` 默认关）：守护线程 `KugouVideoVipWatch`
+- **流程**（`VideoVipCardFeature`，与免费听时长共用 `reward.autoClaim` 总开关，默认关）：守护线程 `KugouVideoVipWatch`
   每 10 分钟 tick 一次（首个 tick 20s 后）。每 tick：取 uid（`LoginHelper.h().o()` 的 long 字段）→
   直调提交流程直到 `data.state.done_count` 到 5/5（每次间隔 1.2s 以跨过整秒换 ticket；实测同一秒
   重复提交 ticket 相同会被静默忽略、status=1 但无 data）→ 从 `data.awards.detail.extra_gift`

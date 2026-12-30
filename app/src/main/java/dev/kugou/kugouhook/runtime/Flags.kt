@@ -90,6 +90,13 @@ class Flags(hostDataDir: String?) {
         const val UI_PROBE_ID = "ui.probe.id"
 
         const val REWARD_PROBE = "reward.probe"
+
+        /**
+         * 免费听/福利激励总开关：开启后同时启用
+         * - [AutoClaimFeature]：免费听时长低于阈值时自动补时长；
+         * - [VideoVipCardFeature]：福利页「看视频必领1天会员」（taskid=2238）自动完成并兑换到账。
+         * 两者互不影响，各自在独立守护线程里跑。默认关闭。
+         */
         const val REWARD_AUTO_CLAIM = "reward.autoClaim"
 
         /**
@@ -127,15 +134,6 @@ class Flags(hostDataDir: String?) {
         const val REWARD_PROBE_FULL = "reward.probeFull"
 
         /**
-         * 福利页「看视频必领1天会员」自动任务（Hippy 卡片，taskid=2238）。
-         *
-         * 开启后由 VideoVipCardFeature 在后台完成：定时直调宿主发奖接口累计到
-         * 5/5，再调宿主内置的 gift/excharge 协议把 1 天会员兑换到账。
-         * 全程不依赖福利页打开，也不合成点击。默认关闭。
-         */
-        const val REWARD_VIDEO_VIP = "reward.videoVip"
-
-        /**
          * 调试用：跳过进度提交，直接用指定的 `giftId:coins` 调一次兑换协议，
          * 用来单独验证「不打开页面直接兑换」这条路能不能走通（不消耗当日提交次数）。
          * 例如 `reward.videoVip.exchange=3518:5000`。不设时行为不变。
@@ -157,9 +155,8 @@ class Flags(hostDataDir: String?) {
         private val defaults = mapOf(
             UI_PROBE to false,
             REWARD_PROBE to false,
-            REWARD_AUTO_CLAIM to false,
             REWARD_FORCE_CLAIM to false,
-            REWARD_VIDEO_VIP to false,
+            REWARD_AUTO_CLAIM to false,
             AD_PROBE_SLOTS to false,
             DEXKIT_SCAN to true,
             DEXKIT_RESCAN to false

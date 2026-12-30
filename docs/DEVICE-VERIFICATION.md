@@ -1978,7 +1978,7 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
 
 - **背景**：此前的自动化（12-22/23/27/30 实测）都是脚本直调 `v72.a#g` 提交 5 次 + 打开福利 Hippy 页后进程内合成触摸点「我要领会员」兑换。本次改为完全无 UI：提交与兑换都在宿主进程内直接调用原生协议，不依赖福利页打开、不合成触摸。
 - **22.0.2（versionCode 22029）实测到的漂移**：`v72.a#g` → `l32.a#g(long, JSONObject)`（提交），`x20.a` → `z00.a`（兑换）；`rx.Observable` 的子类桥方法在 22009 被混淆成 `l1`，22029 恢复为原名。DexKit 用 `support_more_count` / `gift/excharge` URL 两个锚点定位，不写死混淆名。
-- **真机 grep（沙箱设备 1b862d7c，宿主 22.0.2 / 22029，Debug 包，flags 仅 `reward.videoVip=1`）**：
+- **真机 grep（沙箱设备 1b862d7c，宿主 22.0.2 / 22029，Debug 包，flags 仅 `reward.autoClaim=1`（与免费听时长共用的总开关））**：
   - `symbols: source=cache resolved=47/47 scanMs=4083`
   - `video vip card: task=2238 submit=l32.a#g exchange=z00.a`
   - `install summary: hooks installed=107 skipped=0`
