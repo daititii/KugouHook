@@ -1959,3 +1959,17 @@ auto claim: qualification left=94239s used=1/10 canShow=1 area=02
   - `install summary: hooks installed=93 skipped=0`
 - `logcat -b crash -d` 为空。
 - **验证边界**：`vip.ui.vipOverduePopup` 受宿主弹窗频控/时机影响，未做真机弹出瞬间视觉复现；已确认符号解析、hook 挂载、冷启动重启与静态唯一总入口无误。
+
+## 蓝牙「为你推荐 3D 丽音」启动态弹窗补拦（2026-12-30，宿主 22.0.0 / 22009）
+
+- **原因**：原先 `vip.ui.bluetoothPromo` 仅拦 `SoundEffectAndIotDialogAggregationMgr#J(String)`（实时连接蓝牙事件，历史日志 `12-15`/`12-19`/`12-20` 均正常命中），未拦同类的启动/登录入口 `c0(String, DialogRequestStrategy)` 与其他场景入口 `T(int, List, DialogRequestStrategy)`。蓝牙耳机已连接状态下冷启动/登录会走 `c0` 弹出「你已连接蓝牙设备 为你推荐3D丽音 / 免费开启3D丽音」（`SoundEffectActivationDialogManager`，全 APK 仅 2 个 `IAggregationDialog` 实现类，另一个为 `IotGuideSSVIPManagerLog`，均为纯推广弹窗）。
+- **实现**：`PlayerPromoFeature#installBluetoothPromo` 基于 `bluetoothPromoMethod.declaringClass`，按唯一参数签名补挂 `vip.ui.bluetoothPromo.start`（`c0`）与 `vip.ui.bluetoothPromo.other`（`T`），在 `20.6.4`–`22.0.0` 四版均唯一命中且无需升 `SCHEMA_VERSION`。
+- **构建、单测与 Release 真机验收（`1b862d7c`，`app-release.apk`）**：
+  - `.\gradlew.bat --offline :app:testDebugUnitTest :app:assembleRelease --no-daemon` → `BUILD SUCCESSFUL in 1m 45s`（无失败用例）。
+  - `hook installed: vip.ui.bluetoothPromo -> com.kugou.android.app.eq.userattraction.SoundEffectAndIotDialogAggregationMgr#J`
+  - `hook installed: vip.ui.bluetoothPromo.start -> com.kugou.android.app.eq.userattraction.SoundEffectAndIotDialogAggregationMgr#c0`
+  - `hook installed: vip.ui.bluetoothPromo.other -> com.kugou.android.app.eq.userattraction.SoundEffectAndIotDialogAggregationMgr#T`
+  - `host baseline updated (baseline=22009 32 features): features=32/32 enabled (disabled=4)`
+  - `install summary: hooks installed=95 skipped=0`
+  - `suppressed bluetooth/3D startup promo dialog (Mgr#c0 -> return, source=[com.kugou.android.user_login_success])`（22:02:26.555）
+  - `logcat -b crash -d` 为空。

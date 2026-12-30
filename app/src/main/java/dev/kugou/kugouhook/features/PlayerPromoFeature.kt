@@ -607,6 +607,47 @@ class PlayerPromoFeature(
             }
             null
         }
+
+        // 之前只拦了实时连接入口 `J(String)`；蓝牙耳机已连接状态冷启动/登录/回前台会走 `c0(String, DialogRequestStrategy)`，
+        // 其他触发场景会走 `T(int, List, DialogRequestStrategy)`。两个实现类（`SoundEffectActivationDialogManager` 与
+        // `IotGuideSSVIPManagerLog`）均为纯音效/IoT 推广弹窗，这里按唯一参数签名一并拦掉。
+        val mgrCls = method.declaringClass
+        val fromStart = ctx.resolver.findUniqueMethod(mgrCls) { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnType == java.lang.Void.TYPE &&
+                m.parameterCount == 2 &&
+                m.parameterTypes[0] == String::class.java &&
+                m.parameterTypes[1].name == DIALOG_REQUEST_STRATEGY_CLASS
+        }
+        if (fromStart != null) {
+            ctx.hooks.install("$hookId.start", fromStart, requireVoid = true) { chain ->
+                ctx.log.info(
+                    "suppressed bluetooth/3D startup promo dialog (Mgr#${fromStart.name} -> return, source=[${chain.args.getOrNull(0)}])"
+                )
+                null
+            }
+        } else {
+            ctx.hooks.reportLoss("$hookId.start", "requestDialogFromStart(String, DialogRequestStrategy) not found")
+        }
+
+        val fromOther = ctx.resolver.findUniqueMethod(mgrCls) { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                m.returnType == java.lang.Void.TYPE &&
+                m.parameterCount == 3 &&
+                m.parameterTypes[0] == Integer.TYPE &&
+                m.parameterTypes[1] == List::class.java &&
+                m.parameterTypes[2].name == DIALOG_REQUEST_STRATEGY_CLASS
+        }
+        if (fromOther != null) {
+            ctx.hooks.install("$hookId.other", fromOther, requireVoid = true) { chain ->
+                ctx.log.info(
+                    "suppressed bluetooth/3D scene promo dialog (Mgr#${fromOther.name} -> return, scene=[${chain.args.getOrNull(0)}])"
+                )
+                null
+            }
+        } else {
+            ctx.hooks.reportLoss("$hookId.other", "requestDialogFromOther(int, List, DialogRequestStrategy) not found")
+        }
     }
 
     private fun installPlaybarTrialLabel(ctx: FeatureContext) {
@@ -706,6 +747,8 @@ class PlayerPromoFeature(
             "com.kugou.common.dialog8.ListMoreDialog"
         const val DOWNLOADING_VIP_BAR_CLASS =
             "com.kugou.android.download.downloading.DownLoadingVipBar"
+        const val DIALOG_REQUEST_STRATEGY_CLASS =
+            "com.kugou.android.app.eq.userattraction.DialogRequestStrategy"
 
         /** 防重入：置 GONE 会再次进入被 hook 的 `setVisibility`。 */
         val PENDANT_GUARD = ThreadLocal<Unit>()
