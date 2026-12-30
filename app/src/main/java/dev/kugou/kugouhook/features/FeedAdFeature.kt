@@ -14,10 +14,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 推荐流广告拦截规则：
- * 1. `CopyOnWriteArrayList.add(E)` / `addAll(Collection)` 数据层过滤；
- * 2. 推荐流专门的广告 binder（`binder.c` / `binder.d`）渲染压扁为 0×0 并隐藏。
+ * 1. `CopyOnWriteArrayList.add(E)` / `add(int, E)` / `addAll(Collection)` / `addAll(int, Collection)` 数据层过滤；
+ *    - 判定优先覆盖统一父类 `TingRecAdBean`（含 `OneshotBean`），再兜底类名 `AdBean` / `module` 含 `_ad`；
+ * 2. 推荐流广告 binder（GDT / Inner / TME / TMEAuto / MultiBanner / Oneshot）渲染压扁为 0×0 并隐藏。
  *
- * 性能优化：全局 hook `CopyOnWriteArrayList.add(E)` 时必须**先判包名**（`isFeedBean`）
+ * 性能优化：全局 hook `CopyOnWriteArrayList` 时必须**先判包名**（`isFeedBean`）
  * 再判广告标记（`isAdBean`），避免 EventBus 与系统集合热路径上的无谓反射开销；
  * 反射查找 `module` 字段由 [ClassResolver.findField] 缓存。
  */
@@ -26,10 +27,15 @@ class FeedAdFeature : Feature {
     override val id = "feed-ad"
 
     private val seenKinds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile
+    private var tingRecAdBeanClass: Class<*>? = null
 
     override fun install(ctx: FeatureContext) {
+        tingRecAdBeanClass = ctx.resolver.findClass(KugouTargets.FeedAd.TING_REC_AD_BEAN)
         installAddFilter(ctx)
+        installAddAtFilter(ctx)
         installAddAllFilter(ctx)
+        installAddAllAtFilter(ctx)
         installInnerAdCardBlock(ctx)
         installItemDecorationGapFix(ctx)
     }
@@ -46,22 +52,45 @@ class FeedAdFeature : Feature {
         addOne.isAccessible = true
 
         ctx.hooks.installBooleanFilter("ad.add.filter", addOne) { args ->
-            val bean = args.firstOrNull() ?: return@installBooleanFilter false
-            if (!isFeedBean(bean)) return@installBooleanFilter false
-
-            val isAd = isAdBean(ctx.resolver, bean)
-            val key = bean.javaClass.simpleName
-            if (seenKinds.size < MAX_KINDS && seenKinds.add(key)) {
-                val module = readModuleField(ctx.resolver, bean)
-                ctx.log.info("feed bean: $key module=${module ?: "-"} ad=$isAd")
-            }
-            if (isAd) {
-                ctx.log.info("blocked ad bean: $key")
-                true
-            } else {
-                false
-            }
+            shouldBlockBean(ctx, args.firstOrNull(), "add")
         }
+    }
+
+    private fun installAddAtFilter(ctx: FeatureContext) {
+        val listClass = ctx.resolver.findClass(KugouTargets.FeedAd.COW_LIST) ?: return
+        val addAt = listClass.declaredMethods.firstOrNull {
+            it.name == "add" &&
+                it.parameterTypes.size == 2 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType
+        }
+        if (addAt == null) {
+            ctx.hooks.reportLoss("ad.addAt.filter", "add(int, E) overload not found")
+            return
+        }
+        addAt.isAccessible = true
+
+        ctx.hooks.install("ad.addAt.filter", addAt, requireVoid = true) { chain ->
+            if (shouldBlockBean(ctx, chain.args.getOrNull(1), "add@${chain.args.getOrNull(0)}")) {
+                return@install null
+            }
+            chain.proceed()
+        }
+    }
+
+    private fun shouldBlockBean(ctx: FeatureContext, bean: Any?, op: String): Boolean {
+        if (bean == null || !isFeedBean(bean)) return false
+
+        val isAd = isAdBean(ctx.resolver, bean)
+        val key = bean.javaClass.simpleName
+        if (seenKinds.size < MAX_KINDS && seenKinds.add(key)) {
+            val module = readModuleField(ctx.resolver, bean)
+            ctx.log.info("feed bean: $key module=${module ?: "-"} ad=$isAd")
+        }
+        if (isAd) {
+            ctx.log.info("blocked ad bean ($op): $key")
+            return true
+        }
+        return false
     }
 
     private fun installAddAllFilter(ctx: FeatureContext) {
@@ -79,12 +108,38 @@ class FeedAdFeature : Feature {
                 @Suppress("UNCHECKED_CAST")
                 val list = chain.thisObject as? MutableCollection<Any?>
                 if (list != null) {
-                    coll.forEach { item ->
-                        if (item != null && !(isFeedBean(item) && isAdBean(ctx.resolver, item))) {
-                            runCatching { list.add(item) }
-                        }
-                    }
-                    true
+                    val filtered = coll.filter { it == null || !(isFeedBean(it) && isAdBean(ctx.resolver, it)) }
+                    if (filtered.isEmpty()) false else list.addAll(filtered)
+                } else {
+                    chain.proceed()
+                }
+            } else {
+                chain.proceed()
+            }
+        }
+    }
+
+    private fun installAddAllAtFilter(ctx: FeatureContext) {
+        val listClass = ctx.resolver.findClass(KugouTargets.FeedAd.COW_LIST) ?: return
+        val addAllAt = listClass.declaredMethods.firstOrNull {
+            it.name == "addAll" &&
+                it.parameterTypes.size == 2 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                Collection::class.java.isAssignableFrom(it.parameterTypes[1])
+        } ?: return
+        addAllAt.isAccessible = true
+
+        ctx.hooks.install("ad.addAllAt.filter", addAllAt) { chain ->
+            val index = chain.args.getOrNull(0) as? Int
+            val coll = chain.args.getOrNull(1) as? Collection<*>
+            val adCount = coll?.count { it != null && isFeedBean(it) && isAdBean(ctx.resolver, it) } ?: 0
+            if (index != null && coll != null && adCount > 0) {
+                ctx.log.info("blocked addAll@$index containing $adCount ad bean(s)")
+                @Suppress("UNCHECKED_CAST")
+                val list = chain.thisObject as? MutableList<Any?>
+                if (list != null) {
+                    val filtered = coll.filter { it == null || !(isFeedBean(it) && isAdBean(ctx.resolver, it)) }
+                    if (filtered.isEmpty()) false else list.addAll(index, filtered)
                 } else {
                     chain.proceed()
                 }
@@ -201,6 +256,7 @@ class FeedAdFeature : Feature {
     }
 
     private fun isAdBean(resolver: ClassResolver, bean: Any): Boolean {
+        if (tingRecAdBeanClass?.isInstance(bean) == true) return true
         if (bean.javaClass.simpleName.contains(KugouTargets.FeedAd.AD_CLASS_MARK)) return true
         return readModuleField(resolver, bean)?.contains(KugouTargets.FeedAd.AD_MODULE_MARK) == true
     }

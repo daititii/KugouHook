@@ -134,6 +134,9 @@ internal object DexKitScanner {
             val tabCustomTabsFilter = query("tabCustomTabsFilter", log) {
                 scanTabCustomTabsFilter(bridge)
             }
+            val tabCustomizedQuery = query("tabCustomizedQuery", log) {
+                scanTabCustomizedQuery(bridge)
+            }
             val vipOverdueDialogShow = query("vipOverdueDialogShow", log) {
                 scanUniqueStringMethod(bridge, VIP_OVERDUE_DIALOG_ANCHOR)
                     ?.takeIf { it.paramTypes.size == 2 }
@@ -187,6 +190,7 @@ internal object DexKitScanner {
                 fxNotificationShowMethod = fxNotificationShow,
                 perfModeGuideRenderMethod = perfModeGuideRender,
                 tabCustomTabsFilterMethod = tabCustomTabsFilter,
+                tabCustomizedQueryMethod = tabCustomizedQuery,
                 vipOverdueDialogShowMethod = vipOverdueDialogShow
             )
         }
@@ -272,6 +276,9 @@ internal object DexKitScanner {
     private fun scanInnerAdBinders(bridge: DexKitBridge): List<String> {
         val interfaces = listOf(
             KugouTargets.FeedAd.LOAD_GDT_AD_CALLBACK,
+            KugouTargets.FeedAd.LOAD_TME_AD_CALLBACK,
+            KugouTargets.FeedAd.LOAD_TME_AUTO_AD_CALLBACK,
+            KugouTargets.FeedAd.LOAD_MULTI_BANNER_AD_CALLBACK,
             KugouTargets.FeedAd.INNER_AD_LOAD_FINISH_CALLBACK
         )
         val out = LinkedHashSet<String>()
@@ -283,6 +290,19 @@ internal object DexKitScanner {
             ).filter { !Modifier.isAbstract(it.modifiers) }
             matches.singleOrNull()?.let { out += it.name }
         }
+        val oneshotBinder = bridge.findMethod(
+            FindMethod.create()
+                .searchPackages(KugouTargets.FeedAd.BINDER_PACKAGE)
+                .matcher(
+                    MethodMatcher.create()
+                        .returnType(KugouTargets.FeedAd.ONESHOT_VIEW_HOLDER)
+                        .paramTypes("android.view.LayoutInflater", "android.view.ViewGroup")
+                )
+        ).filter { !Modifier.isAbstract(it.modifiers) && !Modifier.isStatic(it.modifiers) }
+            .map { it.declaredClassName }
+            .distinct()
+            .singleOrNull()
+        oneshotBinder?.let { out += it }
         return out.toList()
     }
 
@@ -691,6 +711,31 @@ internal object DexKitScanner {
                 m.paramTypeNames == listOf("java.util.List", "boolean")
         }.singleOrNull()?.toRef()
 
+    /**
+     * `TingTabManager` 上「用户是否已自定义顶部栏目」的公开判定方法（22.0.0 `p2()` / 22.0.2 `w2()`）。
+     *
+     * 按两跳关系定位：先找读取 `"KEY_IS_CUSTOMER"` 的私有无参 `boolean` helper（`F0`/`G0`），
+     * 再取调用它的唯一 `public` 无参 `boolean` 方法（避免私有 helper 或返回枚举对象的方法撞车）。
+     */
+    private fun scanTabCustomizedQuery(bridge: DexKitBridge): MethodRef? {
+        val cls = bridge.getClassData(TAB_MANAGER_CLASS) ?: return null
+        val keyHelpers = cls.methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                Modifier.isPrivate(m.modifiers) &&
+                m.returnTypeName == "boolean" &&
+                m.paramCount == 0 &&
+                m.usingStrings.any { it == TAB_IS_CUSTOMER_KEY }
+        }.map { it.descriptor }.toSet()
+        if (keyHelpers.isEmpty()) return null
+        return cls.methods.filter { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                Modifier.isPublic(m.modifiers) &&
+                m.returnTypeName == "boolean" &&
+                m.paramCount == 0 &&
+                m.invokes.any { it.descriptor in keyHelpers }
+        }.singleOrNull()?.toRef()
+    }
+
     /** 以下锚点均在 20.6.4 / 20.8.8 两个 APK 上实测唯一（20.8.8 新增特性除外）。 */
     private const val HEADER_LAYOUT_CLASS = "com.kugou.android.app.newtingtab.widget.TingRecCardHeaderLayout"
     private const val FREE_LISTEN_TEXT = "免费听"
@@ -732,6 +777,8 @@ internal object DexKitScanner {
 
     /** 20.9.2 起新增的 v20 顶部栏目配置包（`TingTabManager`、`s0` 等）。 */
     private const val TAB_CONFIG_MANAGER_PACKAGE = "com.kugou.android.app.tabting.x.manager"
+    private const val TAB_MANAGER_CLASS = "com.kugou.android.app.tabting.x.manager.TingTabManager"
+    private const val TAB_IS_CUSTOMER_KEY = "KEY_IS_CUSTOMER"
     private const val VIP_OVERDUE_DIALOG_ANCHOR = "showOverdueDialog navigationH5ShowStatus show"
 
     private fun MethodData.toRef(): MethodRef =

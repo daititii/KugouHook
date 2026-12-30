@@ -76,9 +76,10 @@ class HomeTabCustomGuardFeature : Feature {
             ctx.hooks.reportLoss(hookId, "$TAB_MANAGER_CLASS#applyTabs(List,boolean,List,boolean) not matched")
             return
         }
-        val customizedQuery = ctx.resolver.findMethod(TAB_MANAGER_CLASS, "p2")
+        val customizedQuery = ctx.symbols.tabCustomizedQueryMethod?.resolve(ctx.resolver)
+            ?.takeIf { it.returnType == Boolean::class.javaPrimitiveType && it.parameterCount == 0 }
         if (customizedQuery == null) {
-            ctx.hooks.reportLoss(hookId, "$TAB_MANAGER_CLASS#p2() not found (cannot tell customized)")
+            ctx.hooks.reportLoss(hookId, "tab customized query not resolved (${ctx.symbols.summary()})")
             return
         }
         ctx.hooks.install(hookId, apply, requireVoid = true) { chain ->

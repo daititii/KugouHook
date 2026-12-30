@@ -155,6 +155,8 @@ data class ResolvedSymbols(
     val perfModeGuideRenderMethod: MethodRef? = null,
     /** 首页顶部栏目响应筛选函数（`...tabting.x.manager.s0#b(List, boolean)`，`TingTabManager.R1` 据此决定是否采用服务端 is_custom 列表）。 */
     val tabCustomTabsFilterMethod: MethodRef? = null,
+    /** 首页顶部栏目「用户是否已自定义」判定方法（`TingTabManager#p2()` / `#w2()`，按 `KEY_IS_CUSTOMER` 调用关系定位）。 */
+    val tabCustomizedQueryMethod: MethodRef? = null,
     /** VIP 到期/续费全量弹窗总分发入口（`com.kugou.android.useraccount.g0#T(Context, q0)` / `h0#Q`）。 */
     val vipOverdueDialogShowMethod: MethodRef? = null
 ) {
@@ -203,6 +205,7 @@ data class ResolvedSymbols(
         fxNotificationShowMethod,
         perfModeGuideRenderMethod,
         tabCustomTabsFilterMethod,
+        tabCustomizedQueryMethod,
         vipOverdueDialogShowMethod
     )
 
@@ -255,6 +258,7 @@ data class ResolvedSymbols(
             fxNotificationShowMethod,
             perfModeGuideRenderMethod,
             tabCustomTabsFilterMethod,
+            tabCustomizedQueryMethod,
             vipOverdueDialogShowMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
@@ -324,11 +328,12 @@ data class ResolvedSymbols(
         if (fxNotificationShowMethod != null) put("fxNotificationShowMethod", fxNotificationShowMethod.toJson())
         if (perfModeGuideRenderMethod != null) put("perfModeGuideRenderMethod", perfModeGuideRenderMethod.toJson())
         if (tabCustomTabsFilterMethod != null) put("tabCustomTabsFilterMethod", tabCustomTabsFilterMethod.toJson())
+        if (tabCustomizedQueryMethod != null) put("tabCustomizedQueryMethod", tabCustomizedQueryMethod.toJson())
         if (vipOverdueDialogShowMethod != null) put("vipOverdueDialogShowMethod", vipOverdueDialogShowMethod.toJson())
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 13
+        const val SCHEMA_VERSION = 15
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -403,6 +408,7 @@ data class ResolvedSymbols(
                     fxNotificationShowMethod = MethodRef.fromJson(obj.optJSONObject("fxNotificationShowMethod")),
                     perfModeGuideRenderMethod = MethodRef.fromJson(obj.optJSONObject("perfModeGuideRenderMethod")),
                     tabCustomTabsFilterMethod = MethodRef.fromJson(obj.optJSONObject("tabCustomTabsFilterMethod")),
+                    tabCustomizedQueryMethod = MethodRef.fromJson(obj.optJSONObject("tabCustomizedQueryMethod")),
                     vipOverdueDialogShowMethod = MethodRef.fromJson(obj.optJSONObject("vipOverdueDialogShowMethod")),
                 )
             }.getOrNull()

@@ -19,6 +19,7 @@ object KugouTargets {
     object FeedAd {
         const val COW_LIST = "java.util.concurrent.CopyOnWriteArrayList"
         const val FEED_BEAN_PACKAGE = "com.kugou.android.app.newtingtab.bean."
+        const val TING_REC_AD_BEAN = "com.kugou.android.app.newtingtab.bean.TingRecAdBean"
         const val AD_MODULE_MARK = "_ad"
         const val AD_CLASS_MARK = "AdBean"
         const val MODULE_FIELD = "module"
@@ -26,8 +27,16 @@ object KugouTargets {
         const val BINDER_PACKAGE = "com.kugou.android.app.newtingtab.binder"
         const val LOAD_GDT_AD_CALLBACK =
             "com.kugou.android.app.tabting.x.manager.TingTabAdBannerManager\$LoadGdtAdCallback"
+        const val LOAD_TME_AD_CALLBACK =
+            "com.kugou.android.app.tabting.x.manager.TingTabAdBannerManager\$LoadTmeAdCallback"
+        const val LOAD_TME_AUTO_AD_CALLBACK =
+            "com.kugou.android.app.tabting.x.manager.TingTabAdBannerManager\$LoadTmeAutoAdCallback"
+        const val LOAD_MULTI_BANNER_AD_CALLBACK =
+            "com.kugou.android.app.tabting.x.manager.TingTabAdBannerManager\$LoadMultiBannerAdCallback"
         const val INNER_AD_LOAD_FINISH_CALLBACK =
             "com.kugou.android.app.tabting.x.recall.helper.KG11InnerAdCardManager\$InnerAdLoadFinishCallback"
+        const val ONESHOT_VIEW_HOLDER =
+            "com.kugou.android.app.newtingtab.holder.OneshotViewHolder"
     }
 
     object MineBanner {
@@ -107,7 +116,7 @@ object KugouTargets {
          * 之所以不按版本号选，是因为按版本号选意味着每来一个新宿主版本都要回来改一次代码——
          * 而那正是这个项目想摆脱的维护方式。真到了需要加候选的那天，加一行就够。
          */
-        val REGISTRY_CANDIDATES: List<String> = listOf("u8.d", "ba.d", "q8.d")
+        val REGISTRY_CANDIDATES: List<String> = listOf("s7.d", "u8.d", "ba.d", "q8.d")
     }
 
     /** 歌手页顶部轮播推广数据结构。 */
