@@ -225,7 +225,7 @@ internal class SeamlessSupportController(
                         outroOffsetMs = 0L
                         val aMs = activePtsAMs
                         val bMs = activePtsBMs
-                        val loopLenMs = bMs - aMs
+                        val loopLenMs = minOf(bMs - aMs, MAX_RING_MS)
                         if (loopLenMs > 0L && rawPosMs >= aMs) {
                             return@install aMs + ((rawPosMs - aMs) % loopLenMs)
                         }
@@ -234,11 +234,12 @@ internal class SeamlessSupportController(
                         val rawPosMs = (rawObj as? Number)?.toLong() ?: -1L
                         val aMs = activePtsAMs
                         val bMs = activePtsBMs
-                        val loopLenMs = bMs - aMs
+                        val loopLenMs = minOf(bMs - aMs, MAX_RING_MS)
+                        val effectiveBMs = aMs + loopLenMs
                         val dropThresholdMs = minOf(1500L, (loopLenMs / 2L).coerceAtLeast(200L))
                         if (outroDrainHighWaterMs == 0L &&
                             loopLenMs > 0L &&
-                            lastLoopRawPosMs > bMs + dropThresholdMs
+                            lastLoopRawPosMs > effectiveBMs + dropThresholdMs
                         ) {
                             val extraLoops = (lastLoopRawPosMs - aMs) / loopLenMs
                             if (extraLoops >= 1L) {
@@ -1231,5 +1232,9 @@ internal class SeamlessSupportController(
         recFile.delete()
         cleanupStaleAnalyzeFiles()
         log.info("seamless: support controller torn down")
+    }
+
+    private companion object {
+        const val MAX_RING_MS = 600_000L // 与 Native kMaxRingSeconds = 600 对齐
     }
 }

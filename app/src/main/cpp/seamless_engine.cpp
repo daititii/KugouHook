@@ -37,7 +37,7 @@ constexpr int kModeLooping      = 3;
 
 constexpr int kChannels = 2;
 constexpr int64_t kMaxRecordSeconds = 600; // 10 min safety cap
-constexpr int64_t kMaxRingSeconds   = 300; // 5 min ring safety cap
+constexpr int64_t kMaxRingSeconds   = 600; // 10 min ring cap (aligned with kMaxRecordSeconds)
 constexpr int64_t kSeekThresholdUs  = 250000; // 250 ms PTS jump -> seek detected
 constexpr int32_t kCrossfadeMs      = 15; // 15 ms cosine pre-roll crossfade at B->A seam
 constexpr float   kPiF              = 3.14159265358979323846f;
