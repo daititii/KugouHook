@@ -44,8 +44,14 @@ class PlayerPromoFeature(
     private val seenEncryptSongBar = AtomicBoolean()
     private val seenListMorePromoBar = AtomicBoolean()
     private val seenDownloadingVipBar = AtomicBoolean()
+    private val seenPlayerMenuVipPromo = AtomicBoolean()
+    private val seenPlayerMenuSingleBuy = AtomicBoolean()
+    private val seenPlayerMenuLongAudioBar = AtomicBoolean()
+    @Volatile
+    private var playerScrollMenuClass: Class<*>? = null
 
     override fun install(ctx: FeatureContext) {
+        playerScrollMenuClass = ctx.resolver.findClass(PLAYER_SCROLL_MENU_CLASS)
         guard.ensureInstalled(ctx)
         installFeeBanner(ctx)
         installSpecialHeaderAd(ctx)
@@ -57,6 +63,7 @@ class PlayerPromoFeature(
         installListenPromptBar(ctx)
         installQueueVipBanner(ctx)
         installMenuListenPrompt(ctx)
+        installPlayerScrollMenuVipPromo(ctx)
         installPlayerMedalPopup(ctx)
         installLBookTopVipGuide(ctx)
         installLBookSoundEffectGuide(ctx)
@@ -146,14 +153,27 @@ class PlayerPromoFeature(
         ctx.hooks.install(hookId, setText, requireVoid = true) { chain ->
             val result = chain.proceed()
             val text = chain.args.getOrNull(0) as? CharSequence
-            if (text != null && isListenPromptText(text)) {
+            if (text != null) {
                 runCatching {
-                    val tv = chain.thisObject as? View ?: return@runCatching
-                    if (barType != null && insideFeeStrengthenBar(tv, barType)) return@runCatching
-                    val parent = tv.parent as? View
-                    if (parent != null) {
-                        guard.registerBadgeId(parent.id)
-                        guard.hideBadge(parent, seenMenuPrompt, "player menu listen prompt row", ctx.log)
+                    val tv = chain.thisObject as? TextView ?: return@runCatching
+                    val s = text.toString()
+                    if (isListenPromptText(s)) {
+                        if (barType != null && insideFeeStrengthenBar(tv, barType)) return@runCatching
+                        val parent = tv.parent as? View
+                        if (parent != null) {
+                            guard.registerBadgeId(parent.id)
+                            guard.hideBadge(parent, seenMenuPrompt, "player menu listen prompt row", ctx.log)
+                        }
+                        return@runCatching
+                    }
+                    val menuCls = playerScrollMenuClass
+                    if (menuCls != null && insideClass(tv, menuCls, maxDepth = 20)) {
+                        if (s.trim() == SINGLE_BUY_TEXT) {
+                            guard.registerBadgeId(tv.id)
+                            guard.hideBadge(tv, seenPlayerMenuSingleBuy, "player menu single-buy button", ctx.log)
+                        } else if (isPlayerMenuVipPromoText(s)) {
+                            hidePlayerMenuVipRow(tv, ctx)
+                        }
                     }
                 }
             }
@@ -161,24 +181,143 @@ class PlayerPromoFeature(
         }
     }
 
-    /** 该 `TextView` 是否属于付费强化条内部（只向上看几层，命中即止）。 */
-    private fun insideFeeStrengthenBar(view: View, barType: Class<*>): Boolean {
-        var cur: Any? = view
-        var guard = 0
-        while (cur is View && guard < 5) {
-            if (barType.isInstance(cur)) return true
-            cur = cur.parent
-            guard++
+    /**
+     * 播放页「更多 / 调音空间」面板（`PlayerScrollMenu`）顶部会员促销条
+     * （「限时特惠季，1折开月卡」「开通/升级超级VIP…」）、「单曲购买」按钮与长音频 VIP 条。
+     *
+     * 仅依赖跨版本未混淆的 `setSongVIPInfo(boolean)` / `setLongAudioSongInfo()` 入口，
+     * 及唯一的 `private void (KGMusicWrapper, boolean)` 渲染方法（20.6.4 `a1` / 22.0.x `T2`），
+     * 不硬编码混淆字段名或资源 ID。
+     */
+    private fun installPlayerScrollMenuVipPromo(ctx: FeatureContext) {
+        val hookId = "vip.ui.playerScrollMenuPromo"
+        val menuCls = playerScrollMenuClass ?: run {
+            ctx.hooks.reportLoss(hookId, "$PLAYER_SCROLL_MENU_CLASS not found")
+            return
+        }
+        val setVipInfo = ctx.resolver.findExactVoid(menuCls, "setSongVIPInfo", java.lang.Boolean.TYPE)
+        if (setVipInfo == null) {
+            ctx.hooks.reportLoss("$hookId.vipInfo", "PlayerScrollMenu#setSongVIPInfo(boolean) not found")
+        } else {
+            ctx.hooks.install("$hookId.vipInfo", setVipInfo, requireVoid = true) { chain ->
+                val result = chain.proceed()
+                val menu = chain.thisObject as? ViewGroup
+                if (menu != null) {
+                    hidePlayerScrollMenuPromo(menu, ctx)
+                    menu.post { runCatching { hidePlayerScrollMenuPromo(menu, ctx) } }
+                }
+                result
+            }
+        }
+        val wrapperCls = ctx.resolver.findClass(KG_MUSIC_WRAPPER_CLASS)
+        val renderVip = wrapperCls?.let { w ->
+            ctx.resolver.findUniqueMethod(menuCls) { m ->
+                !Modifier.isStatic(m.modifiers) &&
+                    Modifier.isPrivate(m.modifiers) &&
+                    m.returnType == java.lang.Void.TYPE &&
+                    m.parameterCount == 2 &&
+                    m.parameterTypes[0] == w &&
+                    m.parameterTypes[1] == java.lang.Boolean.TYPE
+            }
+        }
+        if (renderVip != null) {
+            ctx.hooks.install("$hookId.render", renderVip, requireVoid = true) { chain ->
+                val result = chain.proceed()
+                val menu = chain.thisObject as? ViewGroup
+                if (menu != null) {
+                    hidePlayerScrollMenuPromo(menu, ctx)
+                }
+                result
+            }
+        } else {
+            ctx.hooks.reportLoss("$hookId.render", "PlayerScrollMenu private (KGMusicWrapper,Z)V not found")
+        }
+        val setLongAudio = ctx.resolver.findExactVoid(menuCls, "setLongAudioSongInfo")
+        if (setLongAudio != null) {
+            ctx.hooks.install("$hookId.longAudio", setLongAudio, requireVoid = true) { _ ->
+                if (seenPlayerMenuLongAudioBar.compareAndSet(false, true)) {
+                    ctx.log.info("suppressed PlayerScrollMenu long-audio VIP bar")
+                }
+                null
+            }
+        }
+    }
+
+    private fun hidePlayerScrollMenuPromo(root: ViewGroup, ctx: FeatureContext, depth: Int = 0) {
+        if (depth > 20) return
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i) ?: continue
+            if (child is TextView) {
+                val s = child.text?.toString()?.trim().orEmpty()
+                if (s == SINGLE_BUY_TEXT) {
+                    guard.registerBadgeId(child.id)
+                    guard.hideBadge(child, seenPlayerMenuSingleBuy, "player menu single-buy button", ctx.log)
+                } else if (s.isNotEmpty() && isPlayerMenuVipPromoText(s)) {
+                    hidePlayerMenuVipRow(child, ctx)
+                }
+            } else if (child is ViewGroup && child.visibility != View.GONE) {
+                hidePlayerScrollMenuPromo(child, ctx, depth + 1)
+            }
+        }
+    }
+
+    private fun hidePlayerMenuVipRow(tv: TextView, ctx: FeatureContext) {
+        val parent = tv.parent as? ViewGroup
+        if (parent != null && parent.childCount <= 8 && !containsText(parent, "复制")) {
+            guard.registerBadgeId(parent.id)
+            guard.hideBadge(parent, seenPlayerMenuVipPromo, "player menu VIP promo row", ctx.log)
+            val wrapper = parent.parent as? android.widget.LinearLayout
+            if (wrapper != null && wrapper.childCount <= 2 && !containsText(wrapper, "复制")) {
+                guard.registerBadgeId(wrapper.id)
+                guard.hideBadge(wrapper, seenPlayerMenuVipPromo, "player menu VIP promo row", ctx.log)
+            }
+        } else if (tv.visibility != View.GONE) {
+            tv.visibility = View.GONE
+            if (seenPlayerMenuVipPromo.compareAndSet(false, true)) {
+                ctx.log.info("hidden player menu VIP promo text")
+            }
+        }
+    }
+
+    private fun containsText(group: ViewGroup, target: String, depth: Int = 0): Boolean {
+        if (depth > 3) return false
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i) ?: continue
+            if (child is TextView && child.text?.toString()?.contains(target) == true) return true
+            if (child is ViewGroup && containsText(child, target, depth + 1)) return true
         }
         return false
     }
 
-    private fun isListenPromptText(text: CharSequence): Boolean {
-        val s = text.toString()
-        return s.contains("免费听歌权益") ||
-            s.contains("剩余免费听歌时长") ||
-            s.contains("赚更多时间")
+    private fun insideClass(view: View, type: Class<*>, maxDepth: Int): Boolean {
+        var cur: Any? = view
+        var depth = 0
+        while (cur is View && depth < maxDepth) {
+            if (type.isInstance(cur)) return true
+            cur = cur.parent
+            depth++
+        }
+        return false
     }
+
+    /** 该 `TextView` 是否属于付费强化条内部（只向上看几层，命中即止）。 */
+    private fun insideFeeStrengthenBar(view: View, barType: Class<*>): Boolean =
+        insideClass(view, barType, maxDepth = 5)
+
+    private fun isListenPromptText(text: String): Boolean =
+        text.contains("免费听歌权益") ||
+            text.contains("剩余免费听歌时长") ||
+            text.contains("赚更多时间")
+
+    private fun isPlayerMenuVipPromoText(text: String): Boolean =
+        text.contains("开月卡") ||
+            text.contains("限时特惠") ||
+            text.contains("超级VIP") ||
+            text.contains("VIP可免费听") ||
+            text.contains("购买数字专辑") ||
+            text.contains("开通VIP") ||
+            text.contains("续费VIP") ||
+            text.contains("立即开通")
 
     private fun installPendantInnerAndTouch(ctx: FeatureContext) {
         installPendantInnerVisibility(ctx)
@@ -734,6 +873,11 @@ class PlayerPromoFeature(
             "会员" in text && ("积分" in text || "领会员" in text)
 
     private companion object {
+        const val PLAYER_SCROLL_MENU_CLASS =
+            "com.kugou.android.app.player.domain.menu.PlayerScrollMenu"
+        const val KG_MUSIC_WRAPPER_CLASS =
+            "com.kugou.framework.service.entity.KGMusicWrapper"
+        const val SINGLE_BUY_TEXT = "单曲购买"
         const val PLAYER_LISTEN_PANEL_CLASS = "com.kugou.android.app.player.musicpkg.PlayerListenPanel"
         const val LBOOK_TOP_VIP_GUIDE_CLASS =
             "com.kugou.android.app.player.domain.func.title.PlayerLBookVipOverdueTopGuideButtonView"
