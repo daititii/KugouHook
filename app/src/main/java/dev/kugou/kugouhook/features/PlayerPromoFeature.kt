@@ -47,6 +47,7 @@ class PlayerPromoFeature(
     private val seenPlayerMenuVipPromo = AtomicBoolean()
     private val seenPlayerMenuSingleBuy = AtomicBoolean()
     private val seenPlayerMenuLongAudioBar = AtomicBoolean()
+    private val seenCloudBackupBar = AtomicBoolean()
     @Volatile
     private var playerScrollMenuClass: Class<*>? = null
 
@@ -69,6 +70,7 @@ class PlayerPromoFeature(
         installLBookSoundEffectGuide(ctx)
         installLBookRightVipEntry(ctx)
         installEncryptSongBar(ctx)
+        installCloudBackupBar(ctx)
         installListMorePromoBar(ctx)
         installDownloadingVipBar(ctx)
     }
@@ -153,7 +155,7 @@ class PlayerPromoFeature(
         ctx.hooks.install(hookId, setText, requireVoid = true) { chain ->
             val result = chain.proceed()
             val text = chain.args.getOrNull(0) as? CharSequence
-            if (text != null) {
+            if (text != null && text.length in 4..120) {
                 runCatching {
                     val tv = chain.thisObject as? TextView ?: return@runCatching
                     val s = text.toString()
@@ -166,14 +168,20 @@ class PlayerPromoFeature(
                         }
                         return@runCatching
                     }
-                    val menuCls = playerScrollMenuClass
-                    if (menuCls != null && insideClass(tv, menuCls, maxDepth = 20)) {
-                        if (s.trim() == SINGLE_BUY_TEXT) {
+                    val menuCls = playerScrollMenuClass ?: return@runCatching
+                    val isSingleBuy = s.trim() == SINGLE_BUY_TEXT
+                    if (isSingleBuy) {
+                        if (insideClass(tv, menuCls, maxDepth = 20)) {
                             guard.registerBadgeId(tv.id)
                             guard.hideBadge(tv, seenPlayerMenuSingleBuy, "player menu single-buy button", ctx.log)
-                        } else if (isPlayerMenuVipPromoText(s)) {
-                            hidePlayerMenuVipRow(tv, ctx)
                         }
+                    } else if (
+                        !s.contains(PERMANENT_PLAY_TEXT) &&
+                        tv.parent is android.widget.LinearLayout &&
+                        (tv.parent as View).parent is android.widget.LinearLayout &&
+                        insideClass(tv, menuCls, maxDepth = 20)
+                    ) {
+                        tryHideStructuralPlayerMenuVipRow(tv, ctx)
                     }
                 }
             }
@@ -252,8 +260,8 @@ class PlayerPromoFeature(
                 if (s == SINGLE_BUY_TEXT) {
                     guard.registerBadgeId(child.id)
                     guard.hideBadge(child, seenPlayerMenuSingleBuy, "player menu single-buy button", ctx.log)
-                } else if (s.isNotEmpty() && isPlayerMenuVipPromoText(s)) {
-                    hidePlayerMenuVipRow(child, ctx)
+                } else if (s.isNotEmpty() && !s.contains(PERMANENT_PLAY_TEXT)) {
+                    tryHideStructuralPlayerMenuVipRow(child, ctx)
                 }
             } else if (child is ViewGroup && child.visibility != View.GONE) {
                 hidePlayerScrollMenuPromo(child, ctx, depth + 1)
@@ -261,22 +269,22 @@ class PlayerPromoFeature(
         }
     }
 
-    private fun hidePlayerMenuVipRow(tv: TextView, ctx: FeatureContext) {
-        val parent = tv.parent as? ViewGroup
-        if (parent != null && parent.childCount <= 8 && !containsText(parent, "复制")) {
-            guard.registerBadgeId(parent.id)
-            guard.hideBadge(parent, seenPlayerMenuVipPromo, "player menu VIP promo row", ctx.log)
-            val wrapper = parent.parent as? android.widget.LinearLayout
-            if (wrapper != null && wrapper.childCount <= 2 && !containsText(wrapper, "复制")) {
-                guard.registerBadgeId(wrapper.id)
-                guard.hideBadge(wrapper, seenPlayerMenuVipPromo, "player menu VIP promo row", ctx.log)
-            }
-        } else if (tv.visibility != View.GONE) {
-            tv.visibility = View.GONE
-            if (seenPlayerMenuVipPromo.compareAndSet(false, true)) {
-                ctx.log.info("hidden player menu VIP promo text")
-            }
-        }
+    /**
+     * 结构化定位 `PlayerScrollMenu` 标题下方的会员促销条（`cn81 -> itn1 -> i6c1`）：
+     * 两层 `LinearLayout` 嵌套且与含「复制」的标题行同属歌曲头部容器（`i6d1`），
+     * 不依赖任何服务端下发的促销文案词表。
+     */
+    private fun tryHideStructuralPlayerMenuVipRow(tv: TextView, ctx: FeatureContext): Boolean {
+        val inner = tv.parent as? android.widget.LinearLayout ?: return false
+        val wrapper = inner.parent as? android.widget.LinearLayout ?: return false
+        val header = wrapper.parent as? ViewGroup ?: return false
+        if (inner.childCount > 8 || wrapper.childCount > 2) return false
+        if (containsText(wrapper, COPY_TEXT) || !containsText(header, COPY_TEXT)) return false
+        guard.registerBadgeId(inner.id)
+        guard.hideBadge(inner, seenPlayerMenuVipPromo, "player menu VIP promo row", ctx.log)
+        guard.registerBadgeId(wrapper.id)
+        guard.hideBadge(wrapper, seenPlayerMenuVipPromo, "player menu VIP promo row", ctx.log)
+        return true
     }
 
     private fun containsText(group: ViewGroup, target: String, depth: Int = 0): Boolean {
@@ -308,16 +316,6 @@ class PlayerPromoFeature(
         text.contains("免费听歌权益") ||
             text.contains("剩余免费听歌时长") ||
             text.contains("赚更多时间")
-
-    private fun isPlayerMenuVipPromoText(text: String): Boolean =
-        text.contains("开月卡") ||
-            text.contains("限时特惠") ||
-            text.contains("超级VIP") ||
-            text.contains("VIP可免费听") ||
-            text.contains("购买数字专辑") ||
-            text.contains("开通VIP") ||
-            text.contains("续费VIP") ||
-            text.contains("立即开通")
 
     private fun installPendantInnerAndTouch(ctx: FeatureContext) {
         installPendantInnerVisibility(ctx)
@@ -571,6 +569,39 @@ class PlayerPromoFeature(
                 ctx.log.info("suppressed encrypt-song VIP bar (EncryptSongBarDelegate#${gate.name} -> false)")
             }
             false
+        }
+    }
+
+    /**
+     * 本地歌曲 / 下载管理 / 已下载页面底部「%d首本地/已下载歌曲可上传到云盘备份」推广条。
+     *
+     * 拦住 `MusicCloudBackUpDelegate` 唯一的 `public void (boolean, boolean)` 刷新展示入口
+     * （`20.6.4` 为 `e0`、`22.0.x` 为 `b0`），`L()` 初始即为 `GONE`，同时省去后台 Rx 扫描。
+     */
+    private fun installCloudBackupBar(ctx: FeatureContext) {
+        val hookId = "vip.ui.cloudBackupBar"
+        val delegateCls = ctx.resolver.findClass(MUSIC_CLOUD_BACKUP_DELEGATE_CLASS) ?: run {
+            ctx.hooks.reportLoss(hookId, "$MUSIC_CLOUD_BACKUP_DELEGATE_CLASS not found")
+            return
+        }
+        val b = java.lang.Boolean.TYPE
+        val refresh = ctx.resolver.findUniqueMethod(delegateCls) { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                Modifier.isPublic(m.modifiers) &&
+                m.returnType == java.lang.Void.TYPE &&
+                m.parameterCount == 2 &&
+                m.parameterTypes[0] == b &&
+                m.parameterTypes[1] == b
+        }
+        if (refresh == null) {
+            ctx.hooks.reportLoss(hookId, "MusicCloudBackUpDelegate public (Z,Z)V not found")
+            return
+        }
+        ctx.hooks.install(hookId, refresh, requireVoid = true) { _ ->
+            if (seenCloudBackupBar.compareAndSet(false, true)) {
+                ctx.log.info("suppressed cloud backup promo bar (MusicCloudBackUpDelegate#${refresh.name})")
+            }
+            null
         }
     }
 
@@ -878,6 +909,8 @@ class PlayerPromoFeature(
         const val KG_MUSIC_WRAPPER_CLASS =
             "com.kugou.framework.service.entity.KGMusicWrapper"
         const val SINGLE_BUY_TEXT = "单曲购买"
+        const val COPY_TEXT = "复制"
+        const val PERMANENT_PLAY_TEXT = "可永久播放"
         const val PLAYER_LISTEN_PANEL_CLASS = "com.kugou.android.app.player.musicpkg.PlayerListenPanel"
         const val LBOOK_TOP_VIP_GUIDE_CLASS =
             "com.kugou.android.app.player.domain.func.title.PlayerLBookVipOverdueTopGuideButtonView"
@@ -887,6 +920,8 @@ class PlayerPromoFeature(
             "com.kugou.android.audiobook.novel.widget.GlowImageView"
         const val ENCRYPT_SONG_BAR_DELEGATE_CLASS =
             "com.kugou.android.common.delegate.EncryptSongBarDelegate"
+        const val MUSIC_CLOUD_BACKUP_DELEGATE_CLASS =
+            "com.kugou.android.common.delegate.musiccloud.MusicCloudBackUpDelegate"
         const val LIST_MORE_DIALOG_CLASS =
             "com.kugou.common.dialog8.ListMoreDialog"
         const val DOWNLOADING_VIP_BAR_CLASS =

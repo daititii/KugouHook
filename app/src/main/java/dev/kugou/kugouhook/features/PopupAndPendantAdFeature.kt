@@ -24,6 +24,7 @@ class PopupAndPendantAdFeature : Feature {
     private val loggedPet = AtomicBoolean()
     private val loggedPlayerLoad = AtomicBoolean()
     private val loggedVipOverdue = AtomicBoolean()
+    private val loggedVipQualityGuide = AtomicBoolean()
 
     override fun install(ctx: FeatureContext) {
         installMobileWindow(ctx)
@@ -31,6 +32,7 @@ class PopupAndPendantAdFeature : Feature {
         installTaskCenterPet(ctx)
         installPlayerWidgetLoad(ctx)
         installVipOverduePopup(ctx)
+        installVipQualityGuidePopup(ctx)
     }
 
     private fun installMobileWindow(ctx: FeatureContext) {
@@ -143,6 +145,26 @@ class PopupAndPendantAdFeature : Feature {
         ctx.hooks.install(hookId, showMethod, requireVoid = true) {
             if (loggedVipOverdue.compareAndSet(false, true)) {
                 ctx.log.info("blocked VIP overdue popup (${showMethod.declaringClass.name}#${showMethod.name})")
+            }
+            null
+        }
+    }
+
+    /**
+     * 拦截播放页自动音质 VIP 推广弹层（`je5.h0#e0` / `dm5.h0#e0`）：
+     * 覆盖「当前歌曲支持蝰蛇超清音质 / 超级VIP连续包月」等原生弹层及 H5 变体。
+     * 仅抑制自动引导弹窗（`checkQualityGuideDialog`），不影响手动点击音质切换。
+     */
+    private fun installVipQualityGuidePopup(ctx: FeatureContext) {
+        val hookId = "vip.ui.vipQualityGuidePopup"
+        val showMethod = ctx.symbols.vipQualityGuideShowMethod?.resolve(ctx.resolver)
+        if (showMethod == null) {
+            ctx.hooks.reportLoss(hookId, "vipQualityGuideShowMethod not resolved (${ctx.symbols.summary()})")
+            return
+        }
+        ctx.hooks.install(hookId, showMethod, requireVoid = true) {
+            if (loggedVipQualityGuide.compareAndSet(false, true)) {
+                ctx.log.info("blocked VIP quality guide popup (${showMethod.declaringClass.name}#${showMethod.name})")
             }
             null
         }

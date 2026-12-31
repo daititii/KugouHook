@@ -63,20 +63,21 @@ class SymbolCacheStoreTest {
             tabCustomizedQueryMethod = method("tabCustomizedQuery"),
             vipOverdueDialogShowMethod = method("vipOverdueDialogShow"),
             videoVipSubmitMethod = MethodRef("example.Owner", "videoVipSubmit", listOf("long", "org.json.JSONObject")),
-            videoVipExchangeClass = "example.VideoVipExchange"
+            videoVipExchangeClass = "example.VideoVipExchange",
+            vipQualityGuideShowMethod = method("vipQualityGuideShow")
         )
 
         val restored = ResolvedSymbols.fromJson(original.toJson())
 
         assertEquals(original, restored)
-        assertEquals(47, restored?.resolvedCount())
-        assertEquals(47, restored?.totalCount())
+        assertEquals(48, restored?.resolvedCount())
+        assertEquals(48, restored?.totalCount())
     }
 
     @Test
     fun symbolInventoryDrivesResolvedAndTotalCounts() {
         val empty = ResolvedSymbols.empty()
-        assertEquals(47, empty.totalCount())
+        assertEquals(48, empty.totalCount())
         assertEquals(0, empty.resolvedCount())
 
         val partial = empty.copy(

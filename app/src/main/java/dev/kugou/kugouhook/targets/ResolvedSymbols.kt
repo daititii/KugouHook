@@ -170,7 +170,9 @@ data class ResolvedSymbols(
      * 按兑换 URL 字面量定位；内部反射构造请求、
      * 取 uid 并订阅 rx 回调，不直接发起任意外部 HTTP 请求。
      */
-    val videoVipExchangeClass: String? = null
+    val videoVipExchangeClass: String? = null,
+    /** 播放页自动音质 VIP 推广弹层总入口（`je5.h0#e0` / `dm5.h0#e0`，如「当前歌曲支持蝰蛇超清音质」）。 */
+    val vipQualityGuideShowMethod: MethodRef? = null
 ) {
     /** 单一符号清单：汇总与完整度统计均由这份清单派生。 */
     private fun catalogValues(): List<Any?> = listOf(
@@ -220,7 +222,8 @@ data class ResolvedSymbols(
         tabCustomizedQueryMethod,
         vipOverdueDialogShowMethod,
         videoVipSubmitMethod,
-        videoVipExchangeClass?.takeIf { it.isNotEmpty() }
+        videoVipExchangeClass?.takeIf { it.isNotEmpty() },
+        vipQualityGuideShowMethod
     )
 
     fun resolvedCount(): Int = catalogValues().count { it != null }
@@ -274,7 +277,8 @@ data class ResolvedSymbols(
             tabCustomTabsFilterMethod,
             tabCustomizedQueryMethod,
             vipOverdueDialogShowMethod,
-            videoVipSubmitMethod
+            videoVipSubmitMethod,
+            vipQualityGuideShowMethod
         ).all { it.resolve(resolver) != null }
         if (!methodsOk) return false
 
@@ -348,10 +352,11 @@ data class ResolvedSymbols(
         if (vipOverdueDialogShowMethod != null) put("vipOverdueDialogShowMethod", vipOverdueDialogShowMethod.toJson())
         if (videoVipSubmitMethod != null) put("videoVipSubmitMethod", videoVipSubmitMethod.toJson())
         if (videoVipExchangeClass != null) put("videoVipExchangeClass", videoVipExchangeClass)
+        if (vipQualityGuideShowMethod != null) put("vipQualityGuideShowMethod", vipQualityGuideShowMethod.toJson())
     }.toString(2)
 
     companion object {
-        const val SCHEMA_VERSION = 16
+        const val SCHEMA_VERSION = 17
         const val SOURCE_NONE = "none"
         const val SOURCE_CACHE = "cache"
         const val SOURCE_DEXKIT = "dexkit"
@@ -430,6 +435,7 @@ data class ResolvedSymbols(
                     vipOverdueDialogShowMethod = MethodRef.fromJson(obj.optJSONObject("vipOverdueDialogShowMethod")),
                     videoVipSubmitMethod = MethodRef.fromJson(obj.optJSONObject("videoVipSubmitMethod")),
                     videoVipExchangeClass = obj.optString("videoVipExchangeClass", "").takeIf { it.isNotEmpty() },
+                    vipQualityGuideShowMethod = MethodRef.fromJson(obj.optJSONObject("vipQualityGuideShowMethod")),
                 )
             }.getOrNull()
         }

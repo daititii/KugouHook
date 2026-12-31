@@ -147,6 +147,10 @@ internal object DexKitScanner {
             val videoVipExchangeClass = query("videoVipExchangeClass", log) {
                 scanVideoVipExchangeClass(bridge)
             }
+            val vipQualityGuideShow = query("vipQualityGuideShow", log) {
+                scanUniqueStringMethod(bridge, VIP_QUALITY_GUIDE_ANCHOR)
+                    ?.takeIf { it.paramTypes.size == 2 }
+            }
 
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
             ResolvedSymbols(
@@ -199,7 +203,8 @@ internal object DexKitScanner {
                 tabCustomizedQueryMethod = tabCustomizedQuery,
                 vipOverdueDialogShowMethod = vipOverdueDialogShow,
                 videoVipSubmitMethod = videoVipSubmit,
-                videoVipExchangeClass = videoVipExchangeClass
+                videoVipExchangeClass = videoVipExchangeClass,
+                vipQualityGuideShowMethod = vipQualityGuideShow
             )
         }
 
@@ -826,6 +831,7 @@ internal object DexKitScanner {
     private const val TAB_MANAGER_CLASS = "com.kugou.android.app.tabting.x.manager.TingTabManager"
     private const val TAB_IS_CUSTOMER_KEY = "KEY_IS_CUSTOMER"
     private const val VIP_OVERDUE_DIALOG_ANCHOR = "showOverdueDialog navigationH5ShowStatus show"
+    private const val VIP_QUALITY_GUIDE_ANCHOR = "startShowDialog askShowWillBeBlock type:"
 
     private fun MethodData.toRef(): MethodRef =
         MethodRef(declaredClassName, methodName, paramTypeNames)
