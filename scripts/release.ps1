@@ -96,7 +96,8 @@ try {
         }
     }
 
-    $ahead = [int]((git rev-list --count "origin/main..HEAD" 2>$null) ?? 0)
+    $aheadRaw = (git rev-list --count "origin/main..HEAD" 2>$null)
+    $ahead = if ($aheadRaw) { [int]$aheadRaw.Trim() } else { 0 }
     if ($DryRun) {
         Write-Host "[dry-run] branch=main ahead=$ahead changelog=OK tag=$tag mirror=$versionCode-$versionName" -ForegroundColor Yellow
         return
@@ -105,6 +106,7 @@ try {
     # 2. 推送 main（仅当领先远端时）
     if (-not $SkipPush) {
         if ($ahead -gt 0) {
+            $env:GIT_TERMINAL_PROMPT = '0'
             git push origin main --quiet
             if ($LASTEXITCODE -ne 0) { throw 'git push origin main 失败' }
             Write-Host "[push] origin/main updated (+$ahead commit(s) -> $headSha)" -ForegroundColor Green

@@ -6,6 +6,7 @@ import dev.kugou.kugouhook.runtime.Flags
 import dev.kugou.kugouhook.targets.KugouTargets
 import org.json.JSONObject
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
@@ -82,7 +83,11 @@ class VideoVipCardFeature : Feature {
                 "exchange=${exchange?.name ?: "unresolved"}"
         )
         if (submit == null || exchange == null) {
-            ctx.log.warn("video vip card: protocol not resolved on this host build, feature inert")
+            if (!ctx.hasSymbols) {
+                ctx.log.info("video vip card: waiting for symbol scan")
+            } else {
+                ctx.log.warn("video vip card: protocol not resolved on this host build, feature inert")
+            }
             return
         }
         submitMethod = submit
@@ -93,6 +98,9 @@ class VideoVipCardFeature : Feature {
 
     fun stop() {
         stopped.set(true)
+        synchronized(wakeLock) {
+            (wakeLock as Object).notifyAll()
+        }
         watchdogThread?.interrupt()
         watchdogThread = null
     }
@@ -240,10 +248,23 @@ class VideoVipCardFeature : Feature {
 
     private fun resolveUid(ctx: FeatureContext): Long {
         val cls = ctx.resolver.findClass(KugouTargets.VideoVipCard.LOGIN_HELPER) ?: return -1L
-        val helper = cls.getMethod("h").invoke(null) ?: return -1L
-        val account = helper.javaClass.getMethod("o").invoke(helper) ?: return -1L
+        val getter = ctx.resolver.findUniqueMethod(cls) {
+            Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 0 &&
+                it.returnType == cls
+        } ?: return -1L
+        val helper = runCatching { getter.invoke(null) }.getOrNull() ?: return -1L
+        val uidMethod = ctx.resolver.findUniqueMethod(cls) {
+            !Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 0 &&
+                it.returnType == java.lang.Long.TYPE
+        }
+        if (uidMethod != null) {
+            return runCatching { (uidMethod.invoke(helper) as? Long) ?: -1L }.getOrDefault(-1L)
+        }
+        val account = runCatching { helper.javaClass.getMethod("o").invoke(helper) }.getOrNull() ?: return -1L
         val field = account.javaClass.fields.firstOrNull { it.type == java.lang.Long.TYPE } ?: return -1L
-        return field.getLong(account)
+        return runCatching { field.getLong(account) }.getOrDefault(-1L)
     }
 
     // ---------------------------------------------------------------- submit
@@ -321,11 +342,31 @@ class VideoVipCardFeature : Feature {
             get() = "ok=$ok limit=$limit $detail"
     }
 
+    private fun findExchangeRequestClass(ex: Class<*>): Class<*>? {
+        val declared = ex.declaredClasses.toList()
+        val candidates = if (declared.isNotEmpty()) {
+            declared
+        } else {
+            ('a'..'f').mapNotNull { ch ->
+                runCatching { Class.forName("${ex.name}\$$ch", false, ex.classLoader) }.getOrNull()
+            }
+        }
+        val matched = candidates.filter { cls ->
+            !cls.isInterface &&
+                !Modifier.isAbstract(cls.modifiers) &&
+                runCatching { cls.getDeclaredConstructor() }.isSuccess &&
+                cls.declaredFields.any { !Modifier.isStatic(it.modifiers) && it.type == java.lang.Integer.TYPE } &&
+                cls.declaredFields.any { !Modifier.isStatic(it.modifiers) && it.type == java.lang.Long.TYPE }
+        }
+        return matched.singleOrNull() ?: matched.minByOrNull { it.declaredFields.size }
+    }
+
     private fun exchange(ctx: FeatureContext, giftId: Int, coins: Long): ExchangeOutcome {
         val ex = exchangeClass ?: return ExchangeOutcome(false, false, "no exchange class")
         return try {
             val loader = ex.classLoader
-            val reqClass = Class.forName(ex.name + "\$c", false, loader)
+            val reqClass = findExchangeRequestClass(ex)
+                ?: return ExchangeOutcome(false, false, "request inner class not found on ${ex.name}")
             val req = reqClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
             val giftField = reqClass.declaredFields.firstOrNull { it.type == java.lang.Integer.TYPE }
                 ?: return ExchangeOutcome(false, false, "request gift_id field not found")

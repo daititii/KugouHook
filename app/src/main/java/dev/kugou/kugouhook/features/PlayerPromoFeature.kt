@@ -168,20 +168,14 @@ class PlayerPromoFeature(
                         }
                         return@runCatching
                     }
-                    val menuCls = playerScrollMenuClass ?: return@runCatching
-                    val isSingleBuy = s.trim() == SINGLE_BUY_TEXT
-                    if (isSingleBuy) {
-                        if (insideClass(tv, menuCls, maxDepth = 20)) {
+                    if (IN_PLAYER_MENU_VIP_RENDER.get() != null) {
+                        val isSingleBuy = s.trim() == SINGLE_BUY_TEXT
+                        if (isSingleBuy) {
                             guard.registerBadgeId(tv.id)
                             guard.hideBadge(tv, seenPlayerMenuSingleBuy, "player menu single-buy button", ctx.log)
+                        } else if (!s.contains(PERMANENT_PLAY_TEXT)) {
+                            tryHideStructuralPlayerMenuVipRow(tv, ctx)
                         }
-                    } else if (
-                        !s.contains(PERMANENT_PLAY_TEXT) &&
-                        tv.parent is android.widget.LinearLayout &&
-                        (tv.parent as View).parent is android.widget.LinearLayout &&
-                        insideClass(tv, menuCls, maxDepth = 20)
-                    ) {
-                        tryHideStructuralPlayerMenuVipRow(tv, ctx)
                     }
                 }
             }
@@ -230,7 +224,12 @@ class PlayerPromoFeature(
         }
         if (renderVip != null) {
             ctx.hooks.install("$hookId.render", renderVip, requireVoid = true) { chain ->
-                val result = chain.proceed()
+                IN_PLAYER_MENU_VIP_RENDER.set(Unit)
+                val result = try {
+                    chain.proceed()
+                } finally {
+                    IN_PLAYER_MENU_VIP_RENDER.remove()
+                }
                 val menu = chain.thisObject as? ViewGroup
                 if (menu != null) {
                     hidePlayerScrollMenuPromo(menu, ctx)
@@ -932,6 +931,8 @@ class PlayerPromoFeature(
         /** 防重入：置 GONE 会再次进入被 hook 的 `setVisibility`。 */
         val PENDANT_GUARD = ThreadLocal<Unit>()
         val PENDANT_OUTER_GUARD = ThreadLocal<Unit>()
+        /** 仅在 `PlayerScrollMenu#T2` 执行期间置位，避免全局 `TextView#setText` 热路径遍历父链。 */
+        val IN_PLAYER_MENU_VIP_RENDER = ThreadLocal<Unit>()
 
         val VIP_SONG_COUNT = Regex(
             "含\\s*\\d+\\s*首\\s*(?:VIP|会员)歌曲[，,]\\s*(?:开通?会员享(?:全曲|完整版)|看广告可免费听)",

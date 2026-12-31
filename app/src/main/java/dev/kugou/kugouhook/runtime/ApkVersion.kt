@@ -1,3 +1,7 @@
+/*
+ * AXML manifest parser derived from FanqieHook (https://github.com/afwfv/FanqieHook).
+ * Copyright (c) 2026 afwfv — MIT License.
+ */
 package dev.kugou.kugouhook.runtime
 
 import java.util.zip.ZipFile
